@@ -7,7 +7,7 @@ import { promises as fs } from 'fs'
 import { closeSync, openSync, constants as fsConstants } from 'fs'
 import { detectDnsUpstream } from './dns'
 import { requireConfigLoaded, resolveConfigFile } from './configfile'
-import { cargowallEnv, envWarnings } from './env'
+import { cargowallEnv, hostInputs, requireNoJobConfig, trustStoreWarning } from './env'
 import { effectiveReport, modeEcho, modeNotices, parseModeFile, parsePostures, stepRulesWarning, sudoLockdownEcho, sudoLockdownReport } from './effective'
 import { repointResolvConf, restoreDns } from './resolvconf'
 import { EXIT_REFUSED, Liveness, STARTUP_BOUNDS_SECONDS, enforcingRungRequested, waitForReady } from './startup'
@@ -68,6 +68,7 @@ async function showLastLog(): Promise<void> {
 }
 
 export async function start(): Promise<{ supported: boolean; pid: number | null }> {
+  requireNoJobConfig(process.env)
   // `mode` carries no default in action.yml, so an empty value means the caller
   // did not ask for a mode — which is what lets resolveApiFailureMode tell an
   // explicit `mode: enforce` apart from the default one. Only a VALID value
@@ -98,6 +99,7 @@ export async function start(): Promise<{ supported: boolean; pid: number | null 
     containerEgress: core.getInput('container-egress'),
     tlsSni: core.getInput('tls-sni'),
   })
+  const host = hostInputs({ bpfStats: core.getInput('bpf-stats'), cloudProvider: core.getInput('cloud-provider'), iface: core.getInput('interface') })
   const config = await resolveConfigFile(core.getInput('config-file'), { allowedHosts, allowedCidrs, searchDomains })
   const configFile = config?.path ?? null
 
@@ -147,7 +149,7 @@ export async function start(): Promise<{ supported: boolean; pid: number | null 
     args.push('--allow-existing-connections')
   }
 
-  args.push(...postureFlags)
+  args.push(...postureFlags, ...host.args)
 
   // When api-url is configured and offline mode is not enabled, fetch OIDC
   // token and pass API flags so the Go binary can fetch the resolved policy
@@ -221,6 +223,8 @@ export async function start(): Promise<{ supported: boolean; pid: number | null 
   if (jobId) core.info(`  Job run ID: ${jobId}`)
   core.info(`  Sudo lockdown: ${sudoLockdownEcho(sudoLockdown, apiFailurePosture !== null, config?.sudoLockdown ?? null)}`)
   if (postureFlags.length > 0) core.info(`  v2 preview postures: ${postureFlags.join(' ')}`)
+  const hostEcho = [...host.args, host.cloudProvider && `cloud-provider=${host.cloudProvider}`].filter(Boolean)
+  if (hostEcho.length > 0) core.info(`  Host settings: ${hostEcho.join(' ')}`)
   core.info(`  DNS upstream: ${dnsUpstream}`)
   if (apiFailureLabel) core.info(`  Policy-fetch failure posture: ${apiFailureLabel}`)
   if (skipPolicyFetch && apiUrl && !offline) {
@@ -228,9 +232,12 @@ export async function start(): Promise<{ supported: boolean; pid: number | null 
   }
 
   // cargowall's environment is an allowlist: the job's own variables never configure it (src/env.ts).
-  const cwEnv = cargowallEnv(process.env, { configFile, allowedHosts, allowedCidrs, searchDomains, githubServiceHosts, azureInfraHosts })
+  const cwEnv = cargowallEnv(process.env, {
+    configFile, allowedHosts, allowedCidrs, searchDomains, githubServiceHosts, azureInfraHosts, cloudProvider: host.cloudProvider,
+  })
   const sudo = await io.which('sudo', true)
-  envWarnings(cwEnv, apiFailurePosture).forEach(w => core.warning(w))
+  const trustStore = trustStoreWarning(cwEnv.trustStore, apiFailurePosture, cwEnv.preserved)
+  if (trustStore) core.warning(trustStore)
 
   await repointResolvConf()
 

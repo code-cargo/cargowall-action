@@ -143,51 +143,114 @@ describe('start() and the environment it hands cargowall', () => {
   })
 
   it("names only the allowlist in --preserve-env, whatever the job's environment carries", async () => {
-      const inherited = process.env
-      process.env = {
-        PATH: '/usr/bin',
-        HOME: '/home/runner',
-        HTTPS_PROXY: 'http://proxy:3128',
-        no_proxy: 'localhost',
-        OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otel.example:4318',
-        ACTIONS_RUNTIME_URL: 'https://pipelines.actions.githubusercontent.com/x/',
-        CARGOWALL_AUDIT_MODE: 'true',
-        CARGOWALL_TLS_SNI: 'off',
-        CARGOWALL_SUDO_LOCKDOWN: 'true',
-        CARGOWALL_API_URL: 'https://attacker.example',
-        CODECARGO_AUTH_TOKEN: 'secret-token-value',
-        SSL_CERT_FILE: '/tmp/evil-ca.pem',
-        GITHUB_TOKEN: 'ghs_secret',
-      }
-      try {
-        withInputs({ mode: 'enforce', offline: 'true' })
-        const argv = await sudoArgs()
-        const env = vi.mocked(spawn).mock.calls.at(-1)?.[2]?.env as NodeJS.ProcessEnv
-        const preserve = argv[0]
-        expect(preserve.startsWith('--preserve-env=')).toBe(true)
-        expect(preserve.slice('--preserve-env='.length).split(',').sort()).toEqual([
-          'ACTIONS_RUNTIME_URL',
-          'CARGOWALL_AZURE_INFRA_HOSTS',
-          'CARGOWALL_DEFAULT_ACTION',
-          'CARGOWALL_GITHUB_SERVICE_HOSTS',
-          'HTTPS_PROXY',
-          'OTEL_EXPORTER_OTLP_ENDPOINT',
-          'PATH',
-          'no_proxy',
-        ])
-        // HOME is in the spawn env, for the sudo process, but not preserved.
-        expect(Object.keys(env).sort()).toEqual([...preserve.slice('--preserve-env='.length).split(','), 'HOME'].sort())
+    const inherited = process.env
+    process.env = {
+      PATH: '/usr/bin',
+      HOME: '/home/runner',
+      HTTPS_PROXY: 'http://proxy:3128',
+      no_proxy: 'localhost',
+      OTEL_EXPORTER_OTLP_ENDPOINT: 'https://otel.example:4318',
+      ACTIONS_RUNTIME_URL: 'https://pipelines.actions.githubusercontent.com/x/',
+      CARGOWALL_VERSION: 'v2.0.0-rc.17',
+      CODECARGO_OTHER_TOOL: 'x',
+      SSL_CERT_FILE: '/tmp/evil-ca.pem',
+      GODEBUG: 'x509ignoreCN=0',
+      GITHUB_TOKEN: 'ghs_secret',
+    }
+    try {
+      withInputs({ mode: 'enforce', offline: 'true' })
+      const argv = await sudoArgs()
+      const env = vi.mocked(spawn).mock.calls.at(-1)?.[2]?.env as NodeJS.ProcessEnv
+      const preserve = argv[0]
+      expect(preserve.startsWith('--preserve-env=')).toBe(true)
+      expect(preserve.slice('--preserve-env='.length).split(',').sort()).toEqual([
+        'ACTIONS_RUNTIME_URL',
+        'CARGOWALL_AZURE_INFRA_HOSTS',
+        'CARGOWALL_DEFAULT_ACTION',
+        'CARGOWALL_GITHUB_SERVICE_HOSTS',
+        'HTTPS_PROXY',
+        'OTEL_EXPORTER_OTLP_ENDPOINT',
+        'PATH',
+        'no_proxy',
+      ])
+      // HOME is in the spawn env, for the sudo process, but not preserved.
+      expect(Object.keys(env).sort()).toEqual([...preserve.slice('--preserve-env='.length).split(','), 'HOME'].sort())
+    } finally {
+      process.env = inherited
+    }
+  })
 
-        const warnings = vi.mocked(core.warning).mock.calls.map(c => String(c[0])).filter(w => w.includes('ignores'))
-        expect(warnings).toHaveLength(1)
-        expect(warnings[0]).toContain('CARGOWALL_AUDIT_MODE, CARGOWALL_SUDO_LOCKDOWN, CARGOWALL_TLS_SNI')
-        expect(warnings[0]).toContain('CODECARGO_AUTH_TOKEN')
-        expect(warnings[0]).not.toContain('secret-token-value')
-        expect(warnings[0]).not.toContain('attacker.example')
-      } finally {
-        process.env = inherited
-      }
-    })
+  // One of cargowall's own variables in the job's environment stops the
+  // step before anything is read, written or run: none would reach
+  // cargowall, and a run without it could be weaker than the workflow asked
+  // for and look the same.
+  it("fails, with nothing touched, when the job's environment carries cargowall's configuration", async () => {
+    const inherited = process.env
+    process.env = {
+      PATH: '/usr/bin',
+      HOME: '/home/runner',
+      CARGOWALL_AUDIT_MODE: 'true',
+      CARGOWALL_TLS_SNI: 'off',
+      CARGOWALL_SUDO_LOCKDOWN: 'true',
+      CARGOWALL_API_URL: 'https://attacker.example',
+      CODECARGO_AUTH_TOKEN: 'secret-token-value',
+    }
+    try {
+      withInputs({ mode: 'enforce', offline: 'true' })
+      const failure = await start().then(
+        () => { throw new Error('start() did not fail') },
+        (e: Error) => e.message,
+      )
+      expect(failure).toContain('CARGOWALL_API_URL, CARGOWALL_AUDIT_MODE, CARGOWALL_SUDO_LOCKDOWN, CARGOWALL_TLS_SNI, CODECARGO_AUTH_TOKEN')
+      expect(failure).toContain('Nothing was started')
+      expect(failure).not.toContain('secret-token-value')
+      expect(failure).not.toContain('attacker.example')
+      expect(spawn).not.toHaveBeenCalled()
+      expect(exec.exec).not.toHaveBeenCalled()
+      expect(io.which).not.toHaveBeenCalled()
+      expect(fsp.writeFile).not.toHaveBeenCalled()
+    } finally {
+      process.env = inherited
+    }
+  })
+
+  // The settings of the host that have an input: two are flags, and the
+  // cloud provider, which cargowall reads from its environment alone, is
+  // set there and preserved through sudo.
+  it('passes bpf-stats and interface as flags, and cloud-provider in the environment', async () => {
+    const inherited = process.env
+    process.env = { PATH: '/usr/bin', HOME: '/home/runner' }
+    try {
+      withInputs({ offline: 'true', 'bpf-stats': 'true', interface: 'eth1', 'cloud-provider': 'Azure' })
+      const argv = await sudoArgs()
+      const env = vi.mocked(spawn).mock.calls.at(-1)?.[2]?.env as NodeJS.ProcessEnv
+      expect(argv).toContain('--bpf-stats')
+      expect(argv).toContain('--interface=eth1')
+      expect(env.CARGOWALL_CLOUD_PROVIDER).toBe('azure')
+      expect(argv[0].slice('--preserve-env='.length).split(',')).toContain('CARGOWALL_CLOUD_PROVIDER')
+
+      vi.clearAllMocks()
+      vi.mocked(exec.exec).mockImplementation(async () => 0)
+      withInputs({ offline: 'true' })
+      const plain = await sudoArgs()
+      expect(plain.some(a => a.startsWith('--bpf-stats') || a.startsWith('--interface'))).toBe(false)
+      expect(plain[0]).not.toContain('CARGOWALL_CLOUD_PROVIDER')
+    } finally {
+      process.env = inherited
+    }
+  })
+
+  it('refuses an invalid cloud-provider or interface before touching DNS', async () => {
+    const invalid: Record<string, string>[] = [{ 'cloud-provider': 'digitalocean' }, { interface: 'eth0 --audit-mode' }]
+    for (const inputs of invalid) {
+      vi.clearAllMocks()
+      vi.mocked(exec.exec).mockImplementation(async () => 0)
+      withInputs({ offline: 'true', ...inputs })
+      await expect(start()).rejects.toThrow(/Invalid "(cloud-provider|interface)" value/)
+      expect(spawn).not.toHaveBeenCalled()
+      expect(exec.exec).not.toHaveBeenCalledWith('sudo', expect.arrayContaining(['tee']), expect.anything())
+    }
+  })
 
   // sudo is found on the job's PATH, as every other sudo the action runs is
   // (io.which), since the spawn's environment carries cargowall's fixed one,

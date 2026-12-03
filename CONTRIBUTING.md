@@ -40,7 +40,7 @@ job.
 Recheck what cargowall reads from its environment, at the new pin, against
 `src/env.ts`: the allowlist (`JOB_VARS`, `JOB_PREFIXES`), and the names it
 lists as what cargowall reads (`CARGOWALL_READS`), which never pass and
-which the ignored-variable warning names:
+which fail the step when the job sets one:
 
 ```sh
 git grep -o 'env:"[A-Z0-9_,]*"' vX.Y.Z -- 'cmd/*.go' ':!*_test.go'

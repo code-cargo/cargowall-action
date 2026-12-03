@@ -1,4 +1,4 @@
-import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 /**
  * What start() hands cargowall for `config-file`. cargowall reads its local
@@ -146,19 +146,11 @@ function expectNothingChanged(): void {
 }
 
 describe('start() and config-file', () => {
-  const inherited = { ...process.env }
-
   beforeEach(() => {
     vi.clearAllMocks()
     vi.mocked(exec.exec).mockImplementation(async () => 0)
     vi.mocked(core.getIDToken).mockResolvedValue('oidc-token')
     withFiles({ [CONFIG]: CONFIG_BODY })
-    // The job's own environment may carry a configuration variable too.
-    process.env.CARGOWALL_BLOCKED_HOSTS = 'from-the-job.example'
-  })
-
-  afterEach(() => {
-    process.env = { ...inherited }
   })
 
   it.each([
@@ -211,7 +203,7 @@ describe('start() and config-file', () => {
     expect(flag(spawned().args, '--config')).toBe(resolved)
   })
 
-  it("without a file, sets the environment configuration from the inputs, and never the job's", async () => {
+  it('without a file, sets the environment configuration from the inputs', async () => {
     withInputs({ offline: 'true' }, { 'allowed-hosts': ['github.com'] })
     await start()
     const { args, env } = spawned()

@@ -9,7 +9,10 @@
  * a variable the job happens to carry. So this is an allowlist, not a strip:
  * stripping by prefix would still pass what Go and its libraries read
  * (`SSL_CERT_FILE`, `SSL_CERT_DIR`, `GODEBUG`), and a job-set trust root with
- * a job-set proxy could redirect the policy fetch itself.
+ * a job-set proxy could redirect the policy fetch itself. And a job that sets
+ * one of cargowall's own variables fails the step (requireNoJobConfig): none
+ * would reach cargowall, and going on without it could run weaker than the
+ * workflow asked for.
  *
  * The list is checked against what the pinned cargowall reads: its kong
  * `env:` tags, its `os.Getenv` calls and the variables the libraries it links
@@ -79,7 +82,7 @@ export const LOCAL_CONFIG_VARS = [
 /**
  * The variables the pinned cargowall (v2.0.0-rc.17) reads as its own
  * configuration: its kong env: tags in cmd/ and its direct reads. None
- * passes from the job; a job that sets one is told it is ignored. Re-derive
+ * passes from the job, and a job that sets one fails the step. Re-derive
  * when the pin moves (CONTRIBUTING.md).
  */
 export const CARGOWALL_READS = [
@@ -141,6 +144,8 @@ export interface CargowallSettings {
   searchDomains: string
   githubServiceHosts: string
   azureInfraHosts: string
+  /** The cloud-provider input as hostInputs returns it: '' leaves the detection to cargowall. */
+  cloudProvider: string
 }
 
 export interface CargowallEnv {
@@ -148,13 +153,7 @@ export interface CargowallEnv {
   env: NodeJS.ProcessEnv
   /** cargowall's own environment, the names to carry through sudo --preserve-env. */
   preserved: NodeJS.ProcessEnv
-  /**
-   * The variables the job set that cargowall would have read as its
-   * configuration (CARGOWALL_READS), by name, none of which reaches it.
-   * Never their values.
-   */
-  ignored: string[]
-  /** The trust-store variables the job set, which don't reach cargowall either. */
+  /** The trust-store variables the job set, which don't reach cargowall. */
   trustStore: string[]
 }
 
@@ -172,23 +171,82 @@ export function cargowallEnv(job: NodeJS.ProcessEnv, settings: CargowallSettings
   // cargowall its narrower built-in defaults unannounced.
   env.CARGOWALL_GITHUB_SERVICE_HOSTS = settings.githubServiceHosts
   env.CARGOWALL_AZURE_INFRA_HOSTS = settings.azureInfraHosts
+  // cargowall reads this one directly: it has no flag.
+  if (settings.cloudProvider) env.CARGOWALL_CLOUD_PROVIDER = settings.cloudProvider
   Object.assign(env, localConfigEnv(settings))
 
   env.PATH = CARGOWALL_PATH
   setDefaultCertPath(env)
-  // A blank value configures nothing (cargowall treats one as unset), so it
-  // is no reason to warn.
-  const set = (name: string) => (job[name] ?? '').trim() !== ''
-  const ignored = (CARGOWALL_READS as readonly string[]).filter(set).sort()
-  const trustStore = TRUST_STORE_VARS.filter(set)
-  return { env, preserved: preservedEnv(env), ignored, trustStore }
+  const trustStore = TRUST_STORE_VARS.filter(name => isSet(job[name]))
+  return { env, preserved: preservedEnv(env), trustStore }
 }
 
-/** The warnings about the job's environment, each at most once. */
-export function envWarnings(e: CargowallEnv, fetchPosture: string | null): string[] {
-  return [ignoredVarsWarning(e.ignored), trustStoreWarning(e.trustStore, fetchPosture, e.preserved)].filter(
-    (w): w is string => w !== null
+/**
+ * A blank value configures nothing (cargowall treats one as unset, and an
+ * unset `vars.X` arrives as one), so it is neither a setting nor a reason
+ * to warn.
+ */
+function isSet(value: string | undefined): boolean {
+  return (value ?? '').trim() !== ''
+}
+
+/**
+ * The variables the job set that cargowall would have read as its
+ * configuration (CARGOWALL_READS), by name, sorted.
+ */
+export function jobConfigVars(job: NodeJS.ProcessEnv): string[] {
+  return (CARGOWALL_READS as readonly string[]).filter(name => isSet(job[name])).sort()
+}
+
+/**
+ * Fails the step when the job's environment carries one of cargowall's own
+ * configuration variables. None would reach cargowall, and a step that went
+ * on without it could run weaker than the workflow asked for (a lockdown, a
+ * deny list, a stricter mode) and look the same. Called first in start(),
+ * before DNS is repointed or anything is spawned. The message names the
+ * variables, never their values.
+ */
+export function requireNoJobConfig(job: NodeJS.ProcessEnv): void {
+  const names = jobConfigVars(job)
+  if (names.length === 0) return
+  throw new Error(
+    `CargoWall is not configured from the job's environment, and the job sets ${names.join(', ')}. ` +
+      `Nothing was started. Remove ${names.length === 1 ? 'it' : 'them'} (from the workflow's, job's or step's ` +
+      "env:, $GITHUB_ENV or the runner's own environment), and set what you need through this step's inputs, " +
+      'its config-file or the CodeCargo policy.'
   )
+}
+
+const CLOUD_PROVIDERS = ['aws', 'azure', 'gcp'] as const
+
+/**
+ * The inputs for what cargowall can't always work out about its host, as the
+ * flags to add and the cloud provider for cargowallEnv. Checked here, before
+ * DNS is repointed: cargowall ignores a cloud provider it doesn't know
+ * without a word, and a flag it can't parse stops it before it has written
+ * any sentinel.
+ */
+export function hostInputs(raw: { bpfStats: string; cloudProvider: string; iface: string }): {
+  args: string[]
+  cloudProvider: string
+} {
+  const args: string[] = []
+  if (raw.bpfStats === 'true') args.push('--bpf-stats')
+  const iface = raw.iface.trim()
+  if (iface !== '') {
+    // A Linux interface name: at most 15 characters, no slash, no whitespace.
+    if (!/^[^\s/]{1,15}$/.test(iface) || iface === '.' || iface === '..') {
+      throw new Error(`Invalid "interface" value "${raw.iface}" — expected a network interface name, such as "eth0".`)
+    }
+    args.push(`--interface=${iface}`)
+  }
+  const cloudProvider = raw.cloudProvider.trim().toLowerCase()
+  if (cloudProvider !== '' && !(CLOUD_PROVIDERS as readonly string[]).includes(cloudProvider)) {
+    throw new Error(
+      `Invalid "cloud-provider" value "${raw.cloudProvider}" — expected ${CLOUD_PROVIDERS.map(v => `"${v}"`).join(', ')}.`
+    )
+  }
+  return { args, cloudProvider }
 }
 
 /**
@@ -205,16 +263,6 @@ function localConfigEnv(settings: CargowallSettings): NodeJS.ProcessEnv {
   if (settings.allowedCidrs) env.CARGOWALL_ALLOWED_CIDRS = settings.allowedCidrs
   if (settings.searchDomains) env.CARGOWALL_SEARCH_DOMAINS = settings.searchDomains
   return env
-}
-
-/** The one warning naming the job's configuration variables cargowall ignores. */
-export function ignoredVarsWarning(ignored: string[]): string | null {
-  if (ignored.length === 0) return null
-  return (
-    `CargoWall ignores ${ignored.join(', ')} from the job's environment: only this step's inputs, its ` +
-    'config-file and the CodeCargo policy configure it. Set what you need through one of those, where one ' +
-    'covers the setting.'
-  )
 }
 
 /**

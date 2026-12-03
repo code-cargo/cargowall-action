@@ -4,8 +4,9 @@ import {
   CARGOWALL_READS,
   LOCAL_CONFIG_VARS,
   cargowallEnv,
-  envWarnings,
-  ignoredVarsWarning,
+  hostInputs,
+  jobConfigVars,
+  requireNoJobConfig,
   trustStoreWarning,
 } from './env'
 
@@ -17,6 +18,7 @@ const SETTINGS = {
   searchDomains: '',
   githubServiceHosts: 'github.com,api.github.com',
   azureInfraHosts: 'trafficmanager.net',
+  cloudProvider: '',
 }
 
 /**
@@ -102,6 +104,13 @@ describe('cargowallEnv', () => {
     expect(configNames.sort()).toEqual(['CARGOWALL_AZURE_INFRA_HOSTS', 'CARGOWALL_DEFAULT_ACTION', 'CARGOWALL_GITHUB_SERVICE_HOSTS'])
   })
 
+  it("sets the cloud provider from the step's input, never the job's", () => {
+    expect(cargowallEnv(jobEnv(), SETTINGS).env.CARGOWALL_CLOUD_PROVIDER).toBeUndefined()
+    const { env, preserved } = cargowallEnv(jobEnv(), { ...SETTINGS, cloudProvider: 'azure' })
+    expect(env.CARGOWALL_CLOUD_PROVIDER).toBe('azure')
+    expect(preserved.CARGOWALL_CLOUD_PROVIDER).toBe('azure')
+  })
+
   it("sets the host lists from the step, over the job's", () => {
     const { env } = cargowallEnv(jobEnv(), SETTINGS)
     expect(env.CARGOWALL_GITHUB_SERVICE_HOSTS).toBe('github.com,api.github.com')
@@ -137,12 +146,20 @@ describe('cargowallEnv', () => {
     expect(env.PATH).toBe(CARGOWALL_PATH)
   })
 
+})
+
+describe('jobConfigVars', () => {
   it('names the variables cargowall would have read, and only those', () => {
-    const { ignored } = cargowallEnv(jobEnv(), SETTINGS)
-    expect(ignored).toEqual([...CARGOWALL_READS].sort())
-    expect(ignored).not.toContain('CARGOWALL_VERSION')
-    expect(ignored).not.toContain('CODECARGO_OTHER_TOOL')
-    expect(cargowallEnv({ PATH: '/usr/bin', CARGOWALL_VERSION: 'v2', CODECARGO_X: 'x' }, SETTINGS).ignored).toEqual([])
+    const names = jobConfigVars(jobEnv())
+    expect(names).toEqual([...CARGOWALL_READS].sort())
+    expect(names).not.toContain('CARGOWALL_VERSION')
+    expect(names).not.toContain('CODECARGO_OTHER_TOOL')
+    expect(jobConfigVars({ PATH: '/usr/bin', CARGOWALL_VERSION: 'v2', CODECARGO_X: 'x', SSL_CERT_FILE: '/ca.pem' })).toEqual([])
+  })
+
+  // A blank value (an unset vars.X, say) configures nothing.
+  it('leaves out a variable set to an empty or whitespace-only value', () => {
+    expect(jobConfigVars({ CARGOWALL_API_URL: '', CARGOWALL_TLS_SNI: '  ', CARGOWALL_AUDIT_MODE: '\t' })).toEqual([])
   })
 })
 
@@ -153,28 +170,77 @@ describe('CARGOWALL_CONFIG', () => {
   it("never lets the job's CARGOWALL_CONFIG through, with a config file or without", () => {
     const base = { CARGOWALL_CONFIG: '/etc/cargowall/runner.json', PATH: '/usr/bin' }
     for (const configFile of [null, '/work/cargowall.json']) {
-      const { env, ignored } = cargowallEnv(base, { ...SETTINGS, configFile })
+      const { env } = cargowallEnv(base, { ...SETTINGS, configFile })
       expect(env.CARGOWALL_CONFIG, String(configFile)).toBeUndefined()
       expect(env.PATH).toBe(CARGOWALL_PATH)
-      expect(ignored).toEqual(['CARGOWALL_CONFIG'])
     }
+    expect(jobConfigVars(base)).toEqual(['CARGOWALL_CONFIG'])
     expect(base.CARGOWALL_CONFIG).toBe('/etc/cargowall/runner.json')
   })
 })
 
-describe('ignoredVarsWarning', () => {
-  it('is one line naming the variables and never their values', () => {
-    const job = { CARGOWALL_AUDIT_MODE: 'true', CODECARGO_AUTH_TOKEN: 'secret-token-value', PATH: '/usr/bin' }
-    const warning = ignoredVarsWarning(cargowallEnv(job, SETTINGS).ignored)
-    expect(warning).toContain('CARGOWALL_AUDIT_MODE')
-    expect(warning).toContain('CODECARGO_AUTH_TOKEN')
-    expect(warning).not.toContain('secret-token-value')
-    expect(warning).not.toContain('true')
-    expect(warning).not.toContain('\n')
+describe('requireNoJobConfig', () => {
+  const message = (job: NodeJS.ProcessEnv): string => {
+    try {
+      requireNoJobConfig(job)
+    } catch (e) {
+      return (e as Error).message
+    }
+    throw new Error('did not throw')
+  }
+
+  it('fails with one line naming the variables and never their values', () => {
+    const m = message({ CARGOWALL_AUDIT_MODE: 'true', CODECARGO_AUTH_TOKEN: 'secret-token-value', PATH: '/usr/bin' })
+    expect(m).toContain('the job sets CARGOWALL_AUDIT_MODE, CODECARGO_AUTH_TOKEN.')
+    expect(m).toContain('Remove them')
+    expect(m).not.toContain('secret-token-value')
+    expect(m).not.toContain('true')
+    expect(m).not.toContain('\n')
   })
 
-  it('says nothing when the job carried none', () => {
-    expect(ignoredVarsWarning([])).toBeNull()
+  // A variable that tightened the run is refused like one that loosened it:
+  // going on without it would run weaker than the workflow asked for.
+  it('fails for any one of them, whichever way it would have moved the run', () => {
+    for (const name of CARGOWALL_READS) {
+      const m = message({ [name]: 'x' })
+      expect(m, name).toContain(`the job sets ${name}.`)
+      expect(m, name).toContain('Remove it')
+    }
+  })
+
+  it('passes a job that carries none, or only blank ones', () => {
+    expect(() => requireNoJobConfig({ PATH: '/usr/bin', CARGOWALL_VERSION: 'v2', SSL_CERT_FILE: '/ca.pem' })).not.toThrow()
+    expect(() => requireNoJobConfig({ CARGOWALL_API_URL: '', CARGOWALL_TLS_SNI: '  ' })).not.toThrow()
+    expect(() => requireNoJobConfig({})).not.toThrow()
+  })
+})
+
+describe('hostInputs', () => {
+  const NONE = { bpfStats: '', cloudProvider: '', iface: '' }
+
+  it('adds nothing when the step set none', () => {
+    expect(hostInputs(NONE)).toEqual({ args: [], cloudProvider: '' })
+    expect(hostInputs({ ...NONE, bpfStats: 'false' })).toEqual({ args: [], cloudProvider: '' })
+  })
+
+  it('turns each input into its flag, and the cloud provider into a value for the environment', () => {
+    expect(hostInputs({ bpfStats: 'true', cloudProvider: ' Azure ', iface: ' eth1 ' })).toEqual({
+      args: ['--bpf-stats', '--interface=eth1'],
+      cloudProvider: 'azure',
+    })
+    for (const p of ['aws', 'azure', 'gcp']) expect(hostInputs({ ...NONE, cloudProvider: p }).cloudProvider).toBe(p)
+  })
+
+  // cargowall ignores a provider it doesn't know and detects one instead.
+  it('refuses a cloud provider cargowall does not know', () => {
+    expect(() => hostInputs({ ...NONE, cloudProvider: 'digitalocean' })).toThrow('Invalid "cloud-provider" value "digitalocean"')
+  })
+
+  it('refuses a value that is no interface name', () => {
+    for (const iface of ['eth0 --audit-mode', 'a/b', '..', 'x'.repeat(16)]) {
+      expect(() => hostInputs({ ...NONE, iface }), iface).toThrow('Invalid "interface" value')
+    }
+    expect(hostInputs({ ...NONE, iface: 'enp0s31f6.100' }).args).toEqual(['--interface=enp0s31f6.100'])
   })
 })
 
@@ -235,20 +301,11 @@ describe('the preserved environment', () => {
   })
 })
 
-describe('envWarnings', () => {
+describe('a blank trust-store variable', () => {
   // A blank value (an unset vars.X, say) configures nothing: no warning.
-  it('ignores variables set to an empty or whitespace-only value', () => {
-    const blank = { CARGOWALL_API_URL: '', CARGOWALL_TLS_SNI: '  ', SSL_CERT_FILE: '', SSL_CERT_DIR: '\t' }
-    expect(cargowallEnv(blank, SETTINGS).ignored).toEqual([])
-    expect(cargowallEnv(blank, SETTINGS).trustStore).toEqual([])
-    expect(envWarnings(cargowallEnv(blank, SETTINGS), 'audit')).toEqual([])
-  })
-
-  it('is each warning that applies, at most once', () => {
-    const w = envWarnings(cargowallEnv({ CARGOWALL_API_URL: 'https://x', SSL_CERT_FILE: '/ca.pem' }, SETTINGS), 'audit')
-    expect(w).toHaveLength(2)
-    expect(w[0]).toContain('CARGOWALL_API_URL')
-    expect(w[1]).toContain('SSL_CERT_FILE')
-    expect(envWarnings(cargowallEnv({}, SETTINGS), 'audit')).toEqual([])
+  it('is not one the job set', () => {
+    const { trustStore, preserved } = cargowallEnv({ SSL_CERT_FILE: '', SSL_CERT_DIR: '\t' }, SETTINGS)
+    expect(trustStore).toEqual([])
+    expect(trustStoreWarning(trustStore, 'audit', preserved)).toBeNull()
   })
 })

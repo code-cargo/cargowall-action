@@ -26616,18 +26616,44 @@ function cargowallEnv(job, settings) {
   }
   env.CARGOWALL_GITHUB_SERVICE_HOSTS = settings.githubServiceHosts;
   env.CARGOWALL_AZURE_INFRA_HOSTS = settings.azureInfraHosts;
+  if (settings.cloudProvider) env.CARGOWALL_CLOUD_PROVIDER = settings.cloudProvider;
   Object.assign(env, localConfigEnv(settings));
   env.PATH = CARGOWALL_PATH;
   setDefaultCertPath(env);
-  const set = (name) => (job[name] ?? "").trim() !== "";
-  const ignored = CARGOWALL_READS.filter(set).sort();
-  const trustStore = TRUST_STORE_VARS.filter(set);
-  return { env, preserved: preservedEnv(env), ignored, trustStore };
+  const trustStore = TRUST_STORE_VARS.filter((name) => isSet(job[name]));
+  return { env, preserved: preservedEnv(env), trustStore };
 }
-function envWarnings(e, fetchPosture) {
-  return [ignoredVarsWarning(e.ignored), trustStoreWarning(e.trustStore, fetchPosture, e.preserved)].filter(
-    (w) => w !== null
+function isSet(value) {
+  return (value ?? "").trim() !== "";
+}
+function jobConfigVars(job) {
+  return CARGOWALL_READS.filter((name) => isSet(job[name])).sort();
+}
+function requireNoJobConfig(job) {
+  const names = jobConfigVars(job);
+  if (names.length === 0) return;
+  throw new Error(
+    `CargoWall is not configured from the job's environment, and the job sets ${names.join(", ")}. Nothing was started. Remove ${names.length === 1 ? "it" : "them"} (from the workflow's, job's or step's env:, $GITHUB_ENV or the runner's own environment), and set what you need through this step's inputs, its config-file or the CodeCargo policy.`
   );
+}
+var CLOUD_PROVIDERS = ["aws", "azure", "gcp"];
+function hostInputs(raw) {
+  const args = [];
+  if (raw.bpfStats === "true") args.push("--bpf-stats");
+  const iface = raw.iface.trim();
+  if (iface !== "") {
+    if (!/^[^\s/]{1,15}$/.test(iface) || iface === "." || iface === "..") {
+      throw new Error(`Invalid "interface" value "${raw.iface}" \u2014 expected a network interface name, such as "eth0".`);
+    }
+    args.push(`--interface=${iface}`);
+  }
+  const cloudProvider = raw.cloudProvider.trim().toLowerCase();
+  if (cloudProvider !== "" && !CLOUD_PROVIDERS.includes(cloudProvider)) {
+    throw new Error(
+      `Invalid "cloud-provider" value "${raw.cloudProvider}" \u2014 expected ${CLOUD_PROVIDERS.map((v) => `"${v}"`).join(", ")}.`
+    );
+  }
+  return { args, cloudProvider };
 }
 function localConfigEnv(settings) {
   if (settings.configFile) return {};
@@ -26636,10 +26662,6 @@ function localConfigEnv(settings) {
   if (settings.allowedCidrs) env.CARGOWALL_ALLOWED_CIDRS = settings.allowedCidrs;
   if (settings.searchDomains) env.CARGOWALL_SEARCH_DOMAINS = settings.searchDomains;
   return env;
-}
-function ignoredVarsWarning(ignored) {
-  if (ignored.length === 0) return null;
-  return `CargoWall ignores ${ignored.join(", ")} from the job's environment: only this step's inputs, its config-file and the CodeCargo policy configure it. Set what you need through one of those, where one covers the setting.`;
 }
 function trustStoreWarning(trustStore, fetchPosture, env) {
   const otlp = Boolean(env.OTEL_EXPORTER_OTLP_ENDPOINT || env.OTEL_EXPORTER_OTLP_LOGS_ENDPOINT);
@@ -26936,6 +26958,7 @@ ${logOutput}`);
   }
 }
 async function start() {
+  requireNoJobConfig(process.env);
   const modeInput = getInput("mode");
   const modeSupplied = VALID_MODES.includes(modeInput);
   let mode = modeInput || "enforce";
@@ -26956,6 +26979,7 @@ async function start() {
     containerEgress: getInput("container-egress"),
     tlsSni: getInput("tls-sni")
   });
+  const host = hostInputs({ bpfStats: getInput("bpf-stats"), cloudProvider: getInput("cloud-provider"), iface: getInput("interface") });
   const config = await resolveConfigFile(getInput("config-file"), { allowedHosts, allowedCidrs, searchDomains });
   const configFile = config?.path ?? null;
   startGroup("Starting CargoWall Firewall");
@@ -26991,7 +27015,7 @@ async function start() {
   if (allowExistingConnections) {
     args.push("--allow-existing-connections");
   }
-  args.push(...postureFlags);
+  args.push(...postureFlags, ...host.args);
   const offline = getInput("offline") === "true";
   const apiUrl = getInput("api-url");
   const skipPolicyFetch = getInput("skip-policy-fetch") === "true";
@@ -27038,14 +27062,25 @@ async function start() {
   if (jobId) info(`  Job run ID: ${jobId}`);
   info(`  Sudo lockdown: ${sudoLockdownEcho(sudoLockdown, apiFailurePosture !== null, config?.sudoLockdown ?? null)}`);
   if (postureFlags.length > 0) info(`  v2 preview postures: ${postureFlags.join(" ")}`);
+  const hostEcho = [...host.args, host.cloudProvider && `cloud-provider=${host.cloudProvider}`].filter(Boolean);
+  if (hostEcho.length > 0) info(`  Host settings: ${hostEcho.join(" ")}`);
   info(`  DNS upstream: ${dnsUpstream}`);
   if (apiFailureLabel) info(`  Policy-fetch failure posture: ${apiFailureLabel}`);
   if (skipPolicyFetch && apiUrl && !offline) {
     info("  Policy fetch: skipped \u2014 running this step's configuration; post-step audit push still attempted (needs id-token: write)");
   }
-  const cwEnv = cargowallEnv(process.env, { configFile, allowedHosts, allowedCidrs, searchDomains, githubServiceHosts, azureInfraHosts });
+  const cwEnv = cargowallEnv(process.env, {
+    configFile,
+    allowedHosts,
+    allowedCidrs,
+    searchDomains,
+    githubServiceHosts,
+    azureInfraHosts,
+    cloudProvider: host.cloudProvider
+  });
   const sudo = await which("sudo", true);
-  envWarnings(cwEnv, apiFailurePosture).forEach((w) => warning(w));
+  const trustStore = trustStoreWarning(cwEnv.trustStore, apiFailurePosture, cwEnv.preserved);
+  if (trustStore) warning(trustStore);
   await repointResolvConf();
   info("Starting cargowall...");
   await clearStartupFiles();
