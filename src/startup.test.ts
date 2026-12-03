@@ -163,7 +163,7 @@ describe('STARTUP_TIMEOUT', () => {
 
   it('is the itemised bounds summed, and half again', () => {
     expect(STARTUP_BOUNDS_SECONDS).toBe(STARTUP_BOUNDS.reduce((s, b) => s + b.seconds, 0))
-    expect(STARTUP_BOUNDS_SECONDS).toBe(162)
+    expect(STARTUP_BOUNDS_SECONDS).toBe(164)
     expect(STARTUP_TIMEOUT).toBeGreaterThanOrEqual(STARTUP_BOUNDS_SECONDS * 1.5)
   })
 })

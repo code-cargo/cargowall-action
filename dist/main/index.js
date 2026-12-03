@@ -22098,11 +22098,11 @@ function actionVersionLine(version = ACTION_VERSION, env = process.env, dir = __
 // src/setup.ts
 var INSTALL_DIR = "/usr/local/bin";
 var BINARY_NAME = "cargowall";
-var CARGOWALL_VERSION = "v2.0.0-rc.17";
+var CARGOWALL_VERSION = "v2.0.0-rc.18";
 var CARGOWALL_REPO = "code-cargo/cargowall";
 var CARGOWALL_DIGESTS = {
-  amd64: "0691688b5049fe4f633eced5ff0e71bbea0d6a29f826f0b203e1dd1ad0900cdb",
-  arm64: "97b2c17841e4b1c5d61561c903a357cd7b78dfa62b81cbbf6871b71296d21465"
+  amd64: "05129ac023e7257a146dd151340176bf44142148a94ca95b1dea58d522745c00",
+  arm64: "3d221436917d059246e2550912d2fcb510d5b0c2a26657d2b69b4ca2fcbfa037"
 };
 function linuxArch() {
   const archRaw = os6.arch();
@@ -26884,7 +26884,10 @@ var STARTUP_BOUNDS = [
     wait: "the Docker probes in pkg/podenv, 2 s each: the socket's listener, three daemon requests (answerWithin), the runtime probe, the ping (pingWithBridges) and the unix socket diag",
     seconds: 14
   },
-  { wait: "the nftables transactions, 2 s each (nftTimeout): the redirect, three guard tables, a retry", seconds: 10 },
+  {
+    wait: "the nftables transactions, 2 s each (nftTimeout): the redirect, its own queries' zone, three guard tables, a retry",
+    seconds: 12
+  },
   { wait: "listing Docker's networks (unaryTimeout, pkg/containers/network.go)", seconds: 5 },
   { wait: "startup pre-resolution (preResolveDeadline, cmd/preresolve.go)", seconds: 5 },
   { wait: "flushing systemd-resolved's cache, and its WaitDelay (pkg/network/dns_redirect.go)", seconds: 6 },

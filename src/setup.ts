@@ -31,7 +31,7 @@ const BINARY_NAME = 'cargowall'
 // LoadFromEnv (CONTRIBUTING.md).
 // CARGOWALL_VERSION is the binary's; this action release's own version is
 // ACTION_VERSION in src/version.ts: bump it in the release PR.
-export const CARGOWALL_VERSION = 'v2.0.0-rc.17'
+export const CARGOWALL_VERSION = 'v2.0.0-rc.18'
 const CARGOWALL_REPO = 'code-cargo/cargowall'
 
 // SHA-256 of each published binary, pinned here instead of fetched from
@@ -47,8 +47,8 @@ const CARGOWALL_REPO = 'code-cargo/cargowall'
 // Bump these with CARGOWALL_VERSION; check-digests.yml fails the build if
 // they drift.
 const CARGOWALL_DIGESTS = {
-  amd64: '0691688b5049fe4f633eced5ff0e71bbea0d6a29f826f0b203e1dd1ad0900cdb',
-  arm64: '97b2c17841e4b1c5d61561c903a357cd7b78dfa62b81cbbf6871b71296d21465'
+  amd64: '05129ac023e7257a146dd151340176bf44142148a94ca95b1dea58d522745c00',
+  arm64: '3d221436917d059246e2550912d2fcb510d5b0c2a26657d2b69b4ca2fcbfa037'
 } as const
 
 type LinuxArch = keyof typeof CARGOWALL_DIGESTS

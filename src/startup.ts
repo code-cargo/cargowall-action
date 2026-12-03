@@ -33,7 +33,11 @@ export const STARTUP_BOUNDS: ReadonlyArray<{ wait: string; seconds: number }> = 
       '(answerWithin), the runtime probe, the ping (pingWithBridges) and the unix socket diag',
     seconds: 14,
   },
-  { wait: 'the nftables transactions, 2 s each (nftTimeout): the redirect, three guard tables, a retry', seconds: 10 },
+  {
+    wait: "the nftables transactions, 2 s each (nftTimeout): the redirect, its own queries' zone, three guard tables, " +
+      'a retry',
+    seconds: 12,
+  },
   { wait: "listing Docker's networks (unaryTimeout, pkg/containers/network.go)", seconds: 5 },
   { wait: 'startup pre-resolution (preResolveDeadline, cmd/preresolve.go)', seconds: 5 },
   { wait: "flushing systemd-resolved's cache, and its WaitDelay (pkg/network/dns_redirect.go)", seconds: 6 },
@@ -61,7 +65,7 @@ export function enforcingRungRequested(postureFlags: readonly string[], mode: st
  * when the pin (setup.ts CARGOWALL_VERSION) moves without this, so a pin
  * bump has to recheck the sum.
  */
-export const STARTUP_BOUNDS_CHECKED_AGAINST = 'v2.0.0-rc.17'
+export const STARTUP_BOUNDS_CHECKED_AGAINST = 'v2.0.0-rc.18'
 
 /** `cargowall start`'s exit status for a refused posture (cmd/postures.go exitRefused). */
 export const EXIT_REFUSED = 3
