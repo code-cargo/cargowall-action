@@ -77,6 +77,15 @@ inputs:
   allow-existing-connections:
     description: 'Allow pre-existing TCP connections at startup (prevents blocking connections established before cargowall)'
     default: 'true'
+  interface:
+    description: 'Network interface cargowall attaches to (auto-detected if not set). For a runner with more than one uplink'
+    required: false
+  cloud-provider:
+    description: 'The cloud the runner is on, "aws", "azure" or "gcp", for the cloud auto-allows (metadata endpoint, infrastructure hosts, DNS suffixes). Auto-detected if not set; set it where the detection cannot read the host''s DMI, as in some containers'
+    required: false
+  bpf-stats:
+    description: 'Collect kernel BPF runtime statistics and log each program''s overhead when cargowall stops (a small cost on the whole host while on)'
+    default: 'false'
   binary-path:
     description: 'Path to a pre-built cargowall binary. Skips the download and the action''s checksum/provenance verification — the binary is used as given, so verify it in the step that fetches it'
     required: false

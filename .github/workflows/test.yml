@@ -1327,3 +1327,110 @@ jobs:
             exit 1
           fi
           echo "audit log has $(wc -l < /tmp/cargowall-audit.json) events"
+
+  test-job-env-refused:
+    name: A cargowall variable in the job's environment fails the step (#111)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    # Neither variable would reach cargowall, so the step stops rather than
+    # run without what the workflow set: an audit mode the enforcing step
+    # would not have, and a deny list the step has no input for. A refused
+    # step starts nothing and leaves resolv.conf as it was.
+    env:
+      CARGOWALL_AUDIT_MODE: 'true'
+      CARGOWALL_BLOCKED_HOSTS: example.org
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Keep resolv.conf as it is before the step
+        run: cat /etc/resolv.conf > "$RUNNER_TEMP/resolv.conf.before"
+
+      - name: Setup CargoWall
+        id: cargowall
+        continue-on-error: true
+        uses: ./
+        with:
+          mode: enforce
+          offline: 'true'
+          allowed-hosts: |
+            example.org
+
+      - name: The step failed, and started nothing
+        env:
+          OUTCOME: ${{ steps.cargowall.outcome }}
+        run: |
+          if [ "$OUTCOME" != "failure" ]; then
+            echo "ERROR: the step's outcome is '$OUTCOME'; a cargowall variable in the job's environment must fail it"
+            exit 1
+          fi
+          if pgrep -x cargowall > /dev/null; then
+            echo "ERROR: cargowall is running after a refused step"
+            exit 1
+          fi
+          if ! cmp -s /etc/resolv.conf "$RUNNER_TEMP/resolv.conf.before"; then
+            echo "ERROR: /etc/resolv.conf changed in a refused step"
+            exit 1
+          fi
+          echo "Refused, with nothing started and resolv.conf untouched"
+
+  test-host-inputs:
+    name: interface, cloud-provider and bpf-stats reach cargowall (#111)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Find the default route's interface
+        id: uplink
+        run: |
+          IFACE=$(ip -o -4 route show default | awk '{for (i = 1; i < NF; i++) if ($i == "dev") { print $(i + 1); exit }}')
+          test -n "$IFACE"
+          echo "interface=$IFACE" >> "$GITHUB_OUTPUT"
+
+      - name: Setup CargoWall
+        id: cargowall
+        uses: ./
+        with:
+          mode: enforce
+          offline: 'true'
+          allowed-hosts: |
+            example.org
+          interface: ${{ steps.uplink.outputs.interface }}
+          cloud-provider: azure
+          bpf-stats: 'true'
+
+      - name: cargowall runs with the three settings
+        env:
+          PID: ${{ steps.cargowall.outputs.pid }}
+          IFACE: ${{ steps.uplink.outputs.interface }}
+        run: |
+          test -n "$PID"
+          ARGS=$(tr '\0' '\n' < "/proc/$PID/cmdline")
+          for want in --bpf-stats "--interface=$IFACE"; do
+            if ! grep -qxF -- "$want" <<< "$ARGS"; then
+              echo "ERROR: cargowall was not started with $want"
+              exit 1
+            fi
+          done
+          # A root process's environment is readable by root alone.
+          ENVIRON=$(sudo cat "/proc/$PID/environ" | tr '\0' '\n')
+          if ! grep -qxF 'CARGOWALL_CLOUD_PROVIDER=azure' <<< "$ENVIRON"; then
+            echo "ERROR: cargowall's environment lacks CARGOWALL_CLOUD_PROVIDER=azure"
+            exit 1
+          fi
+          echo "cargowall has --bpf-stats, --interface=$IFACE and CARGOWALL_CLOUD_PROVIDER=azure"
+
+      - name: The allowed host is reachable
+        uses: ./.github/actions/assert-egress-allowed
+        with:
+          url: https://example.org
+
+      - name: A disallowed destination is blocked
+        run: |
+          if curl -sf --max-time 5 https://example.com > /dev/null 2>&1; then
+            echo "ERROR: example.com reached under mode: enforce"
+            exit 1
+          fi
+          echo "Correctly blocked example.com"
