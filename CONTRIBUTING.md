@@ -61,6 +61,13 @@ saying why. Also check what the libraries cargowall links read: Go's HTTP
 proxy variables, the OTLP exporter's `OTEL_*`, and the trust-store
 variables, which stay out.
 
+Recheck `STARTUP_TIMEOUT` in `src/startup.ts` against the new cargowall's
+bounded waits on its way to ready; its comment lists them and their sum. It
+must stay well above that sum, or the action gives up on a cargowall still
+starting within its own limits. Then move `STARTUP_BOUNDS_CHECKED_AGAINST`
+to the new version: `src/startup.test.ts` fails until it equals
+`CARGOWALL_VERSION`.
+
 ### Releasing
 
 The action and the cargowall binary it pins are versioned separately, and the
