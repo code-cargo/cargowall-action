@@ -80,7 +80,7 @@ export const LOCAL_CONFIG_VARS = [
 ] as const
 
 /**
- * The variables the pinned cargowall (v2.0.0-rc.17) reads as its own
+ * The variables the pinned cargowall (v2.0.0-rc.18) reads as its own
  * configuration: its kong env: tags in cmd/ and its direct reads. None
  * passes from the job, and a job that sets one fails the step. Re-derive
  * when the pin moves (CONTRIBUTING.md).

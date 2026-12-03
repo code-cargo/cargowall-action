@@ -25824,7 +25824,10 @@ var STARTUP_BOUNDS = [
     wait: "the Docker probes in pkg/podenv, 2 s each: the socket's listener, three daemon requests (answerWithin), the runtime probe, the ping (pingWithBridges) and the unix socket diag",
     seconds: 14
   },
-  { wait: "the nftables transactions, 2 s each (nftTimeout): the redirect, three guard tables, a retry", seconds: 10 },
+  {
+    wait: "the nftables transactions, 2 s each (nftTimeout): the redirect, its own queries' zone, three guard tables, a retry",
+    seconds: 12
+  },
   { wait: "listing Docker's networks (unaryTimeout, pkg/containers/network.go)", seconds: 5 },
   { wait: "startup pre-resolution (preResolveDeadline, cmd/preresolve.go)", seconds: 5 },
   { wait: "flushing systemd-resolved's cache, and its WaitDelay (pkg/network/dns_redirect.go)", seconds: 6 },

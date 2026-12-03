@@ -131,7 +131,7 @@ With this configuration:
 - A rule for `bastion` also matches `bastion.internal.corp.example.com` (the suffix is stripped before matching).
 - Any name ending in a configured suffix passes the DNS proxy even without a matching hostname rule, while explicit deny rules still win.
 
-Each suffix must have at least two labels (`.compute.internal` is valid, `.internal` is not) and cannot be a public suffix (`.com`, `.co.uk`, `.github.io`, … are rejected).
+Each suffix must have at least two labels (`.compute.internal` is valid, `.internal` is not) and cannot be a public suffix (`.com`, `.co.uk`, `.github.io`, … are rejected). `.home.arpa` is accepted: it is on the public suffix list, but nobody can register a name under it.
 
 **The runner's own `resolv.conf` search list is honoured too — for stripping only.** On a host with `search corp.lan`, a stub resolver asks for `myservice.corp.lan` before `myservice`, so that expanded form is judged as `myservice` and a rule for `myservice` covers it. Unlike the suffixes above it grants no resolution bypass — `resolv.conf` is written by DHCP, not by you — so a name under it still needs a matching rule. Public suffixes on the list are ignored, the list is read once when the firewall starts, and it only ever *adds* a form to match: a host suffix never displaces the one your rules already match through a configured or Kubernetes suffix.
 
@@ -448,7 +448,10 @@ CargoWall automatically allows certain traffic required for the runner and GitHu
 | `ACTIONS_ID_TOKEN_REQUEST_URL` host | 443    | GitHub Actions OIDC token requests                                                  |
 | CodeCargo API host                  | 443    | Policy fetch and audit upload. Skipped when `offline: true`                         |
 | IPv6 multicast (ff00::/8)           | All    | Neighbor discovery, required for IPv6                                               |
-| ICMPv6                              | All    | IPv6 neighbor discovery protocol                                                    |
+| ICMPv6 to link-local (`fe80::/10`)  | All    | Stays on the link: no router forwards it                                            |
+| ICMPv6 neighbor discovery           | All    | To a destination on the uplink's own link: resolving neighbors and the gateway      |
+
+Other ICMPv6, `ping -6` included, is filtered as ICMP is on IPv4: it passes only to a destination a rule allows ICMP, or every protocol, for.
 
 Loopback traffic in general is never filtered: the eBPF program attaches only to the primary network interface, so nothing on `lo` is inspected. The `127.0.0.1` rule above exists so that *other* interfaces' DNS traffic can reach the proxy.
 
