@@ -4,6 +4,7 @@ import * as github from '@actions/github'
 import { promises as fs } from 'fs'
 import { findDiagDir, readWorkerSteps } from './diag'
 import { parseModeFile } from './effective'
+import { STARTED_IN_PRE } from './phase'
 import { readStateFile } from './start'
 
 const AUDIT_LOG = '/tmp/cargowall-audit.json'
@@ -76,7 +77,10 @@ export async function generateSummary(opts: { render: boolean } = { render: true
     // ordinals when both sources were in play.
     try {
       const diagDir = await findDiagDir()
-      const workerSteps = diagDir ? await readWorkerSteps(diagDir) : []
+      // The post step's processes carry its step's context name, as its pre
+      // and main steps' do.
+      const ownStep = core.getState(STARTED_IN_PRE) === 'true' ? process.env.GITHUB_ACTION : undefined
+      const workerSteps = diagDir ? await readWorkerSteps(diagDir, ownStep) : []
       if (workerSteps.length > 0) {
         stepsJson = JSON.stringify(workerSteps)
         core.info(`Built ${workerSteps.length} steps from the runner Worker log`)
