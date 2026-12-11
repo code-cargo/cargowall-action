@@ -171,3 +171,56 @@ jobs:
               print(f"ERROR: the step list lacks {sorted(want - names, key=str)}")
               sys.exit(1)
           PY
+
+  # TEMPORARY, with the commit that adds it: what the pre step does to a job
+  # that does not ask for a pre start, when an input cannot be evaluated
+  # before any step has run.
+  scratch-input-needs-an-earlier-step:
+    name: SCRATCH an input that needs an earlier step, default start-phase
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - id: hosts
+        run: echo 'json={"hosts":"github.com"}' >> "$GITHUB_OUTPUT"
+      - name: Start CargoWall
+        uses: code-cargo/cargowall-action@f696849540de446fdb0059852b5e29ed8265df01
+        with:
+          offline: 'true'
+          allowed-hosts: ${{ fromJSON(steps.hosts.outputs.json).hosts }}
+      - run: echo "the main steps ran"
+
+  scratch-input-from-an-earlier-step:
+    name: SCRATCH an input from an earlier step, default start-phase
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - id: hosts
+        run: echo 'hosts=github.com' >> "$GITHUB_OUTPUT"
+      - name: Start CargoWall
+        id: cargowall
+        uses: code-cargo/cargowall-action@f696849540de446fdb0059852b5e29ed8265df01
+        with:
+          offline: 'true'
+          allowed-hosts: ${{ steps.hosts.outputs.hosts }}
+      - env:
+          SUPPORTED: ${{ steps.cargowall.outputs.supported }}
+        run: |
+          test "$SUPPORTED" = "true"
+          curl -sS -o /dev/null --max-time 15 https://github.com && echo "github.com reached"
+
+  scratch-skipped-step:
+    name: SCRATCH a cargowall step skipped by its if, default start-phase
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Start CargoWall
+        if: ${{ false }}
+        uses: code-cargo/cargowall-action@f696849540de446fdb0059852b5e29ed8265df01
+        with:
+          offline: 'true'
+      - run: |
+          if pgrep -x cargowall > /dev/null; then echo "cargowall is running"; exit 1; fi
+          echo "cargowall is not running"
