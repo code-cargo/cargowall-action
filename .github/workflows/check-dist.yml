@@ -25,8 +25,12 @@ jobs:
 
       - name: Fail if dist/ is out of date
         run: |
-          if [ -n "$(git diff --name-only -- dist/)" ]; then
+          # git status, not git diff: a bundle that was never committed is
+          # untracked, and action.yml naming a file the repository lacks fails
+          # every job that uses the action.
+          if [ -n "$(git status --porcelain -- dist/)" ]; then
             echo "::error::dist/ is out of date. Run 'npm run build' and commit the result."
+            git status --short -- dist/
             git diff --stat -- dist/
             exit 1
           fi
