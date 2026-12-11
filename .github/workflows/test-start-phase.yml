@@ -84,7 +84,7 @@ jobs:
           allowed-url: https://github.com
           blocked-url: https://example.com
 
-      - name: cargowall was filtering, and saw the step, when the probe's pre step ran
+      - name: cargowall filtered the pre step of the probe, and saw it as that step
         env:
           SUPPORTED: ${{ steps.cargowall.outputs.supported }}
           PID: ${{ steps.cargowall.outputs.pid }}
@@ -132,95 +132,31 @@ jobs:
                 f"example.com was blocked ({len(blocks)} dns_blocked, step ordinal {blocks[0].get('step_ordinal')})")
           PY
 
-  test-start-phase-pre-steps:
-    name: A pre step behind cargowall is named by its step (#126)
-    # The step list is built in the job's last step, the action's post step,
-    # so it is read from that job's log once the job is over.
-    needs: test-start-phase-pre
-    runs-on: ubuntu-latest
-    permissions:
-      actions: read
-    steps:
-      - name: The probe's pre step carries its step's name, and cargowall's own carries none
-        env:
-          GH_TOKEN: ${{ github.token }}
-          JOB_NAME: A start from the pre step filters a later pre step (#126)
+      # The post step names the pre step's traffic from the runner's Worker
+      # log: a "Pre <name>" step whose telemetry says Pre, and a main step of
+      # that name whose telemetry says it has a pre step and gives its
+      # context name. The format is the runner's own, so this is where a
+      # change to it shows.
+      - name: The runner's log has the records a pre step is named from
         run: |
-          JOB_ID=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
-            | jq -r --arg name "$JOB_NAME" '.jobs[] | select(.name == $name) | .id')
-          test -n "$JOB_ID"
-          # A finished job's log can take a moment to be served.
-          for attempt in 1 2 3 4 5 6; do
-            if gh api "repos/$GITHUB_REPOSITORY/actions/jobs/$JOB_ID/logs" > job.log 2> /dev/null \
-              && grep -q 'cargowall summary' job.log; then
-              break
+          LOG=$(ls -t /home/runner/actions-runner/cached/*/_diag/Worker_*.log \
+            /home/runner/actions-runner/cached/_diag/Worker_*.log \
+            /home/runner/actions-runner/_diag/Worker_*.log 2> /dev/null | head -1)
+          test -n "$LOG"
+          # What the log has for one step: from its Processing line to the next step's.
+          records() {
+            awk -v line="Processing step: DisplayName='$1'" \
+              'index($0, line) { on = 1; next } /Processing step: DisplayName=/ { on = 0 } on' "$LOG"
+          }
+          if ! records 'Pre Probe' | grep -q '"stage": "Pre"'; then
+            echo "ERROR: no step 'Pre Probe' with Pre telemetry in $LOG"
+            exit 1
+          fi
+          MAIN=$(records 'Probe')
+          for want in '"stage": "Main"' '"stepContextName": "probe"' '"hasPreStep": true'; do
+            if ! grep -qF "$want" <<< "$MAIN"; then
+              echo "ERROR: the telemetry of step 'Probe' lacks $want"
+              exit 1
             fi
-            sleep 10
           done
-          python3 - job.log << 'PY'
-          import json, sys
-
-          log = open(sys.argv[1]).read()
-          at = log.index('cargowall summary')
-          steps, _ = json.JSONDecoder().raw_decode(log, log.index('--steps ', at) + len('--steps '))
-          for step in steps:
-              print(f"{step['name']!r}: {step.get('context_name')}")
-          names = {(s['name'], s.get('context_name')) for s in steps}
-          want = {('Pre Start CargoWall', None), ('Pre Probe', 'probe'), ('Start CargoWall', 'cargowall'), ('Probe', 'probe')}
-          if not want <= names:
-              print(f"ERROR: the step list lacks {sorted(want - names, key=str)}")
-              sys.exit(1)
-          PY
-
-  # TEMPORARY, with the commit that adds it: what the pre step does to a job
-  # that does not ask for a pre start, when an input cannot be evaluated
-  # before any step has run.
-  scratch-input-needs-an-earlier-step:
-    name: SCRATCH an input that needs an earlier step, default start-phase
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - id: hosts
-        run: echo 'json={"hosts":"github.com"}' >> "$GITHUB_OUTPUT"
-      - name: Start CargoWall
-        uses: code-cargo/cargowall-action@f696849540de446fdb0059852b5e29ed8265df01
-        with:
-          offline: 'true'
-          allowed-hosts: ${{ fromJSON(steps.hosts.outputs.json).hosts }}
-      - run: echo "the main steps ran"
-
-  scratch-input-from-an-earlier-step:
-    name: SCRATCH an input from an earlier step, default start-phase
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - id: hosts
-        run: echo 'hosts=github.com' >> "$GITHUB_OUTPUT"
-      - name: Start CargoWall
-        id: cargowall
-        uses: code-cargo/cargowall-action@f696849540de446fdb0059852b5e29ed8265df01
-        with:
-          offline: 'true'
-          allowed-hosts: ${{ steps.hosts.outputs.hosts }}
-      - env:
-          SUPPORTED: ${{ steps.cargowall.outputs.supported }}
-        run: |
-          test "$SUPPORTED" = "true"
-          curl -sS -o /dev/null --max-time 15 https://github.com && echo "github.com reached"
-
-  scratch-skipped-step:
-    name: SCRATCH a cargowall step skipped by its if, default start-phase
-    runs-on: ubuntu-latest
-    permissions:
-      contents: read
-    steps:
-      - name: Start CargoWall
-        if: ${{ false }}
-        uses: code-cargo/cargowall-action@f696849540de446fdb0059852b5e29ed8265df01
-        with:
-          offline: 'true'
-      - run: |
-          if pgrep -x cargowall > /dev/null; then echo "cargowall is running"; exit 1; fi
-          echo "cargowall is not running"
+          echo "The Worker log has 'Pre Probe' as a Pre step, and 'Probe' with context name probe and a pre step"
