@@ -22061,14 +22061,44 @@ function saveState(name, value) {
   }
   issueCommand("save-state", { name }, toCommandValue(value));
 }
+function getState(name) {
+  return process.env[`STATE_${name}`] || "";
+}
 function getIDToken(aud) {
   return __awaiter9(this, void 0, void 0, function* () {
     return yield OidcClient.getIDToken(aud);
   });
 }
 
-// src/setup.ts
+// src/phase.ts
 var import_crypto = require("crypto");
+var PRE_RESULT = "cargowall-pre-start";
+var PRE_INPUTS = "cargowall-pre-inputs";
+var STARTED_IN_PRE = "cargowall-started-in-pre";
+var UNCOMPARED = /* @__PURE__ */ new Set(["audit-summary", "github-token"]);
+function startPhase(raw) {
+  const value = raw.trim();
+  if (value === "" || value === "main") return "main";
+  if (value === "pre") return "pre";
+  throw new Error(`Invalid "start-phase" value "${raw}" \u2014 expected "main" or "pre".`);
+}
+function inputDigests(env) {
+  const digests = {};
+  for (const [key, raw] of Object.entries(env)) {
+    if (!key.startsWith("INPUT_")) continue;
+    const name = key.slice("INPUT_".length).toLowerCase();
+    const value = (raw ?? "").trim();
+    if (value === "" || UNCOMPARED.has(name)) continue;
+    digests[name] = (0, import_crypto.createHash)("sha256").update(value).digest("hex").slice(0, 16);
+  }
+  return digests;
+}
+function changedInputs(before, after) {
+  return [.../* @__PURE__ */ new Set([...Object.keys(before), ...Object.keys(after)])].filter((name) => before[name] !== after[name]).sort();
+}
+
+// src/setup.ts
+var import_crypto2 = require("crypto");
 var import_fs2 = require("fs");
 var os6 = __toESM(require("os"));
 var path4 = __toESM(require("path"));
@@ -22180,7 +22210,7 @@ async function downloadAsset(url, dest, token = "") {
   }
 }
 async function sha256File(file) {
-  const hash = (0, import_crypto.createHash)("sha256");
+  const hash = (0, import_crypto2.createHash)("sha256");
   await (0, import_promises.pipeline)((0, import_fs2.createReadStream)(file), hash);
   return hash.digest("hex");
 }
@@ -27440,25 +27470,65 @@ function sleep2(ms) {
   return new Promise((resolve3) => setTimeout(resolve3, ms));
 }
 
-// src/main.ts
-async function run() {
+// src/run.ts
+async function startCargowall() {
+  if (!await setup()) {
+    setOutput("supported", "false");
+    saveState("cargowall-skipped", "true");
+    return { supported: false, pid: null };
+  }
+  return start();
+}
+function confirmPreStart() {
+  const saved = getState(PRE_RESULT);
+  if (saved === "" && getState(STARTED_IN_PRE) === "true") {
+    throw new Error(
+      "CargoWall's start failed in this step's pre step, whose log says why, and it is not started again now: other actions' pre steps have already run."
+    );
+  }
+  if (saved === "") {
+    throw new Error(
+      `CargoWall did not start in its pre step, and is not started now: "start-phase: pre" asks for it to be running before other actions' pre steps, and those have already run. The runner runs a pre step only for an action referenced as owner/repo@ref, not by a local path, and "start-phase" has to read "pre" before any step has run, which a value taken from an earlier step doesn't.`
+    );
+  }
+  const changed = changedInputs(
+    JSON.parse(getState(PRE_INPUTS) || "{}"),
+    inputDigests(process.env)
+  );
+  if (changed.length > 0) {
+    throw new Error(
+      `CargoWall started in its pre step with other values for ${changed.join(", ")} than this step has now. With "start-phase: pre" the inputs are read before any step has run, so they cannot depend on an earlier step or on files from checkout. CargoWall is still running with what it started with.`
+    );
+  }
+  const result = JSON.parse(saved);
+  setOutput("supported", String(result.supported));
+  if (result.pid !== null) setOutput("pid", result.pid);
+  info(
+    result.supported ? `CargoWall has been running since this step's pre step (pid ${result.pid}).` : "CargoWall is not running: this step's pre step found it can't run here."
+  );
+}
+async function run(phase) {
   try {
-    const ebpfSupported = await setup();
-    if (!ebpfSupported) {
-      setOutput("supported", "false");
-      saveState("cargowall-skipped", "true");
+    const wanted = startPhase(getInput("start-phase"));
+    if (phase === "pre") {
+      if (wanted === "main") return;
+      saveState(STARTED_IN_PRE, "true");
+      saveState(PRE_INPUTS, JSON.stringify(inputDigests(process.env)));
+      saveState(PRE_RESULT, JSON.stringify(await startCargowall()));
       return;
     }
-    await start();
-  } catch (error2) {
-    if (error2 instanceof Error) {
-      setFailed(error2.message);
-    } else {
-      setFailed(String(error2));
+    if (wanted === "pre" || getState(STARTED_IN_PRE) === "true") {
+      confirmPreStart();
+      return;
     }
+    await startCargowall();
+  } catch (error2) {
+    setFailed(error2 instanceof Error ? error2.message : String(error2));
   }
 }
-run();
+
+// src/main.ts
+run("main");
 /*! Bundled license information:
 
 undici/lib/web/fetch/body.js:

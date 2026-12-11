@@ -32,7 +32,8 @@ jobs:
 
       - name: Verify dist/ is up to date
         run: |
-          if [ -n "$(git diff --name-only -- dist/)" ]; then
+          # git status, not git diff, so a bundle never committed counts too.
+          if [ -n "$(git status --porcelain -- dist/)" ]; then
             echo "::error::dist/ is out of date. Run 'npm run build' and commit before releasing."
             git diff --stat -- dist/
             exit 1

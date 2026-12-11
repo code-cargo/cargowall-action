@@ -1,0 +1,19 @@
+name: 'Probe egress from a pre step'
+description: >-
+  Test helper: an action whose pre step makes requests, as an action that
+  fetches its own tooling in a pre step does. The pre step requests one URL
+  meant to pass and one meant to be blocked, and records what came of each,
+  with when it ran, in $RUNNER_TEMP/pre-probe.json. The runner runs a pre step
+  only for an action referenced as owner/repo/path@ref, so its main step fails
+  when there is no record.
+inputs:
+  allowed-url:
+    description: 'A URL the job firewall should let through'
+    required: true
+  blocked-url:
+    description: 'A URL the job firewall should block'
+    required: true
+runs:
+  using: 'node24'
+  pre: 'pre.js'
+  main: 'main.js'
