@@ -275,7 +275,10 @@ steps:
 
 It doesn't reach back before the first pre step: the runner's own setup, its download of the job's actions, and the job's container and services all come earlier.
 
-With the default, `start-phase: main`, the pre step does nothing. A job still lists it, as "Pre" and the step's name.
+With the default, `start-phase: main`, the pre step does nothing, but every job that uses the action has it:
+
+- **A job lists it**, as "Pre" and the step's name, and lists the post step even when the step itself is skipped by its `if:`.
+- **The runner evaluates the step's `with:` for it, before any step has run.** A reference to an earlier step's output is empty that early, which the pre step ignores. An expression that fails on an empty value fails the job there: `fromJSON(steps.hosts.outputs.json)` does, and `fromJSON(steps.hosts.outputs.json || '{}')` doesn't.
 
 ### Experimental: L7 Destination Identity (v2 Preview)
 
