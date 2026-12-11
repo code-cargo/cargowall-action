@@ -62,14 +62,13 @@ jobs:
     # So this job runs main's copy of the action and of the probe. On a pull
     # request that is not the change under test, and the job is skipped; a
     # change to the pre step is proved here only once it is on main.
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: read
     steps:
       - name: Start CargoWall
         id: cargowall
-        uses: code-cargo/cargowall-action@main
+        uses: code-cargo/cargowall-action@f696849540de446fdb0059852b5e29ed8265df01
         with:
           start-phase: pre
           mode: enforce
@@ -80,7 +79,7 @@ jobs:
       # Its pre step runs after cargowall's and before any step's main.
       - name: Probe
         id: probe
-        uses: code-cargo/cargowall-action/.github/actions/pre-probe@main
+        uses: code-cargo/cargowall-action/.github/actions/pre-probe@f696849540de446fdb0059852b5e29ed8265df01
         with:
           allowed-url: https://github.com
           blocked-url: https://example.com
@@ -138,7 +137,6 @@ jobs:
     # The step list is built in the job's last step, the action's post step,
     # so it is read from that job's log once the job is over.
     needs: test-start-phase-pre
-    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       actions: read
