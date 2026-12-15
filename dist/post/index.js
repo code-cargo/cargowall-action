@@ -26058,16 +26058,25 @@ function parseWorkerSteps(content, ownStep) {
     const pres = taken.filter(
       (s, i) => (s.telemetry?.stage === "Pre" || !s.telemetry && i < firstMain) && s.name.startsWith("Pre ")
     );
+    const neverRan = taken.filter(
+      (s, i) => !s.telemetry && !pres.includes(s) && !(i > lastMain && s.name.startsWith("Post "))
+    );
+    const mainsOf = (pre) => {
+      const named = taken.filter((m) => m.name === pre.name.slice("Pre ".length));
+      const count = pres.filter((p) => p.name === pre.name).length;
+      const sure = named.filter((m) => m.telemetry?.stage === "Main" && m.telemetry.hasPreStep);
+      if (count === sure.length) return sure;
+      const all = named.filter((m) => sure.includes(m) || neverRan.includes(m));
+      return count === all.length ? all : [];
+    };
     const own = taken.find((m) => m.telemetry?.stage === "Main" && m.context_name === ownStep);
     const taking = /* @__PURE__ */ new Set();
     let behind = false;
     for (const pre of pres) {
-      const main = taken.find(
-        (m) => m.name === pre.name.slice("Pre ".length) && m.telemetry?.hasPreStep && m.context_name && !taking.has(m)
-      );
+      const main = mainsOf(pre).find((m) => !taking.has(m));
       if (!main) continue;
       taking.add(main);
-      if (behind) pre.context_name = main.context_name;
+      if (behind && main.context_name) pre.context_name = main.context_name;
       if (main === own) behind = true;
     }
   }
