@@ -15,6 +15,17 @@ inputs:
     # the caller actually asked for. Keep the default documented here.
     description: 'Enforcement mode: "enforce" (block connections) or "audit" (log only, no blocking). Default: enforce'
     required: false
+  start-phase:
+    description: >-
+      Which of this step's phases starts cargowall: "main" (default), the step
+      itself, or "pre", its pre step, which the runner runs before any step's
+      main and so before the pre steps of the actions listed after this one.
+      With "pre" the inputs are read before any step has run: they cannot
+      depend on an earlier step or on files from checkout (a repository
+      `config-file`, a built `binary-path`), and the step's `if:` does not
+      apply. The action must be referenced as owner/repo@ref; a local path
+      gets no pre step.
+    default: 'main'
   api-failure-mode:
     # No `default:` for the same reason as `mode` above: an explicitly supplied
     # value must win over an explicitly supplied `mode`, which needs the two
@@ -157,6 +168,8 @@ outputs:
 
 runs:
   using: 'node24'
+  # Runs for every job, and starts cargowall only under `start-phase: pre`.
+  pre: 'dist/pre/index.js'
   main: 'dist/main/index.js'
   post: 'dist/post/index.js'
   post-if: 'always()'

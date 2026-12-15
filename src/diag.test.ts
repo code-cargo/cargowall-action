@@ -191,6 +191,114 @@ describe('parseWorkerSteps context names', () => {
     ])
   })
 
+  // A job where cargowall starts from its pre step: of the pre steps, only
+  // the ones after cargowall's own ran behind it.
+  const pre = (s: number, name: string): string =>
+    [processing(s, `Pre ${name}`), telemetry(s, { type: 'node24', stage: 'Pre' })].join('\n')
+  const withPre = (s: number, name: string, context: string): string =>
+    [processing(s, name), main(s, context, { type: 'node24', hasPreStep: true, hasPostStep: true })].join('\n')
+  const PRE_START_JOB = [
+    pre(1, 'Run acme/early@v1'),
+    pre(2, 'Start CargoWall'),
+    pre(5, 'Run acme/telemetry@v1'),
+    pre(6, 'Run acme/early@v1'),
+    pre(7, 'Never reached'),
+    withPre(8, 'Run acme/early@v1', '__acme_early'),
+    withPre(8, 'Start CargoWall', 'cargowall'),
+    withPre(9, 'Run acme/telemetry@v1', '__acme_telemetry'),
+    withPre(9, 'Run acme/early@v1', '__acme_early_2'),
+    processing(10, 'Post Run acme/early@v1'),
+    telemetry(10, { stage: 'Post' }),
+    processing(10, 'Post Start CargoWall'),
+  ].join('\n')
+
+  it('gives a pre step that ran behind cargowall its main step’s context name', () => {
+    const steps = parseWorkerSteps(PRE_START_JOB, 'cargowall')
+    expect(steps.map(s => [s.name, s.context_name])).toEqual([
+      // Before cargowall, and cargowall's own: nothing of theirs was seen.
+      ['Pre Run acme/early@v1', undefined],
+      ['Pre Start CargoWall', undefined],
+      ['Pre Run acme/telemetry@v1', '__acme_telemetry'],
+      // The second step of that name: the first one's pre step took the first.
+      ['Pre Run acme/early@v1', '__acme_early_2'],
+      // Its main step never ran, so there is no name to take.
+      ['Pre Never reached', undefined],
+      ['Run acme/early@v1', '__acme_early'],
+      ['Start CargoWall', 'cargowall'],
+      ['Run acme/telemetry@v1', '__acme_telemetry'],
+      ['Run acme/early@v1', '__acme_early_2'],
+      ['Post Run acme/early@v1', '__acme_early_2'],
+      ['Post Start CargoWall', 'cargowall'],
+    ])
+  })
+
+  it('gives pre steps none when cargowall started from its main step', () => {
+    const names = (own?: string): (string | undefined)[] =>
+      parseWorkerSteps(PRE_START_JOB, own)
+        .filter(s => s.name.startsWith('Pre '))
+        .map(s => s.context_name)
+    expect(names()).toEqual([undefined, undefined, undefined, undefined, undefined])
+    // Nor when its own main step, which says where its pre step was, is not in the log.
+    expect(names('some-other-step')).toEqual([undefined, undefined, undefined, undefined, undefined])
+  })
+
+  // Steps of one name behind cargowall, where a main step never ran: it was
+  // skipped by its if:, or failed on it, which leaves no Skipping line.
+  const skipped = (s: number, name: string): string => [processing(s, name), skipping(s)].join('\n')
+  const failedOnIf = (s: number, name: string): string =>
+    [processing(s, name), `${at(s)} StepsRunner] Evaluating: (success() && nope())`].join('\n')
+  const preNames = (pres: number, ...mains: string[]): (string | undefined)[] =>
+    parseWorkerSteps(
+      [
+        pre(1, 'Start CargoWall'),
+        ...Array.from({ length: pres }, (_, i) => pre(2 + i, 'Run acme/cache@v1')),
+        withPre(5, 'Start CargoWall', 'cargowall'),
+        ...mains,
+        processing(9, 'Post Start CargoWall'),
+      ].join('\n'),
+      'cargowall'
+    )
+      .filter(s => s.name === 'Pre Run acme/cache@v1')
+      .map(s => s.context_name)
+
+  it('keeps the place of a main step that never ran, so its pre step takes no later step’s name', () => {
+    for (const neverRan of [skipped, failedOnIf]) {
+      expect(
+        preNames(2, neverRan(6, 'Run acme/cache@v1'), withPre(7, 'Run acme/cache@v1', '__acme_cache_2'))
+      ).toEqual([undefined, '__acme_cache_2'])
+      expect(
+        preNames(2, withPre(6, 'Run acme/cache@v1', '__acme_cache'), neverRan(7, 'Run acme/cache@v1'))
+      ).toEqual(['__acme_cache', undefined])
+    }
+  })
+
+  it('keeps no place for a step that never ran when the steps that ran account for every pre step', () => {
+    // One pre step, and one main step that says it has one: the skipped
+    // step of that name is some other step, with no pre step.
+    expect(preNames(1, skipped(6, 'Run acme/cache@v1'), withPre(7, 'Run acme/cache@v1', 'cache'))).toEqual(['cache'])
+  })
+
+  it('names no pre step of a name when the count doesn’t say whose they are', () => {
+    // Two pre steps, one main step that says it has one, two that never
+    // ran: one of those two has the other pre step, on either side.
+    expect(
+      preNames(
+        2,
+        skipped(6, 'Run acme/cache@v1'),
+        withPre(7, 'Run acme/cache@v1', 'cache'),
+        skipped(8, 'Run acme/cache@v1')
+      )
+    ).toEqual([undefined, undefined])
+  })
+
+  it('leaves the main and post steps’ names as they are under a pre start', () => {
+    const rest = (own?: string): unknown =>
+      parseWorkerSteps(JOB, own)
+        .filter(s => !s.name.startsWith('Pre '))
+        .map(s => [s.name, s.context_name])
+    expect(rest('__code-cargo_cargowall-action')).toEqual(rest())
+  })
+
   it('chains completed_at past a skipped step to the next step that ran', () => {
     const steps = parseWorkerSteps(JOB)
     const named = steps.find(s => s.name === 'Named step')

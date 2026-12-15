@@ -181,7 +181,13 @@ const SKIPPED = 'StepsRunner] Skipping step due to condition evaluation.'
 // A composite's inner steps get one each first, with isEmbedded set.
 const TELEMETRY = 'Publish step telemetry for current step'
 
-type Telemetry = { stage?: string; stepContextName?: string; hasPostStep?: boolean; isEmbedded?: boolean }
+type Telemetry = {
+  stage?: string
+  stepContextName?: string
+  hasPreStep?: boolean
+  hasPostStep?: boolean
+  isEmbedded?: boolean
+}
 type Taken = StepEntry & { skipped?: boolean; telemetry?: Telemetry }
 
 /** The JSON in a telemetry record and its continuation lines, or null. */
@@ -220,14 +226,35 @@ function telemetryOf(lines: string[]): Telemetry | null {
  * it is left out. Every main step runs before any post step, so a step
  * with no telemetry is taken for one only after the last step whose
  * telemetry says Main: before that, a step named "Post ..." is a main
- * step whose own telemetry is missing. Pre steps get none: they run
- * before any main step, cargowall's own included.
+ * step whose own telemetry is missing.
+ *
+ * A pre step carries its main step's GITHUB_ACTION too, and the runner
+ * names it "Pre <main step's name>". When cargowall starts from its main
+ * step, pre steps get no context name: they all ran before it. When it
+ * starts from its own pre step (ownStep is then its step's context name),
+ * the pre steps after that one ran behind it, and each takes the context
+ * name of the main step of its name whose telemetry says it has a pre
+ * step. Pre steps run in their main steps' order, so of several such,
+ * each takes the earliest not yet taken. Cargowall's own pre step and
+ * the ones before it still get none: nothing of theirs was seen, and a
+ * context name there would take their main steps' processes for the pre
+ * step's.
+ *
+ * A main step that never ran, skipped by its if: or failed on it, has no
+ * telemetry: it has no context name to give, and doesn't say whether it
+ * has a pre step. Every step with a pre step has it in the log, run or
+ * skipped, so the count tells. As many pre steps of a name as main steps
+ * that say they have one: those are their main steps. As many as those
+ * and the ones that never ran together: each of these has one too, and
+ * keeps its place in the order, so that its pre step goes unnamed rather
+ * than take a later step's name. Any other count doesn't say which, and
+ * no pre step of that name is named.
  *
  * Telemetry is the latest Processing line's, which holds while steps run
  * one at a time. A step run in the background would finish after later
  * steps started, and its telemetry would go to whichever step is latest.
  */
-export function parseWorkerSteps(content: string): StepEntry[] {
+export function parseWorkerSteps(content: string, ownStep?: string): StepEntry[] {
   const taken: Taken[] = []
   let telemetry: string[] | null = null
   const endTelemetry = (): void => {
@@ -280,6 +307,34 @@ export function parseWorkerSteps(content: string): StepEntry[] {
     }
   })
 
+  if (ownStep) {
+    const firstMain = taken.findIndex(s => s.telemetry?.stage === 'Main')
+    const pres = taken.filter(
+      (s, i) => (s.telemetry?.stage === 'Pre' || (!s.telemetry && i < firstMain)) && s.name.startsWith('Pre ')
+    )
+    const neverRan = taken.filter(
+      (s, i) => !s.telemetry && !pres.includes(s) && !(i > lastMain && s.name.startsWith('Post '))
+    )
+    const mainsOf = (pre: Taken): Taken[] => {
+      const named = taken.filter(m => m.name === pre.name.slice('Pre '.length))
+      const count = pres.filter(p => p.name === pre.name).length
+      const sure = named.filter(m => m.telemetry?.stage === 'Main' && m.telemetry.hasPreStep)
+      if (count === sure.length) return sure
+      const all = named.filter(m => sure.includes(m) || neverRan.includes(m))
+      return count === all.length ? all : []
+    }
+    const own = taken.find(m => m.telemetry?.stage === 'Main' && m.context_name === ownStep)
+    const taking = new Set<Taken>()
+    let behind = false
+    for (const pre of pres) {
+      const main = mainsOf(pre).find(m => !taking.has(m))
+      if (!main) continue
+      taking.add(main)
+      if (behind && main.context_name) pre.context_name = main.context_name
+      if (main === own) behind = true
+    }
+  }
+
   const ran = taken.filter(s => !s.skipped)
   const steps: StepEntry[] = ran.map(s => {
     const step: StepEntry = { name: s.name, started_at: s.started_at, completed_at: null }
@@ -293,9 +348,10 @@ export function parseWorkerSteps(content: string): StepEntry[] {
 }
 
 /**
- * Read the latest Worker log in diagDir and parse its executed steps.
+ * Read the latest Worker log in diagDir and parse its executed steps. ownStep
+ * is this step's context name when cargowall started from its pre step.
  */
-export async function readWorkerSteps(diagDir: string): Promise<StepEntry[]> {
+export async function readWorkerSteps(diagDir: string, ownStep?: string): Promise<StepEntry[]> {
   const files = await fs.readdir(diagDir)
   const workerLogs = files.filter(f => f.startsWith('Worker_')).sort()
   if (workerLogs.length === 0) return []
@@ -304,5 +360,5 @@ export async function readWorkerSteps(diagDir: string): Promise<StepEntry[]> {
     path.join(diagDir, workerLogs[workerLogs.length - 1]),
     'utf8'
   )
-  return parseWorkerSteps(content)
+  return parseWorkerSteps(content, ownStep)
 }

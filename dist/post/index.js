@@ -26004,7 +26004,7 @@ function telemetryOf(lines) {
     return null;
   }
 }
-function parseWorkerSteps(content) {
+function parseWorkerSteps(content, ownStep) {
   const taken = [];
   let telemetry = null;
   const endTelemetry = () => {
@@ -26053,6 +26053,33 @@ function parseWorkerSteps(content) {
       }
     }
   });
+  if (ownStep) {
+    const firstMain = taken.findIndex((s) => s.telemetry?.stage === "Main");
+    const pres = taken.filter(
+      (s, i) => (s.telemetry?.stage === "Pre" || !s.telemetry && i < firstMain) && s.name.startsWith("Pre ")
+    );
+    const neverRan = taken.filter(
+      (s, i) => !s.telemetry && !pres.includes(s) && !(i > lastMain && s.name.startsWith("Post "))
+    );
+    const mainsOf = (pre) => {
+      const named = taken.filter((m) => m.name === pre.name.slice("Pre ".length));
+      const count = pres.filter((p) => p.name === pre.name).length;
+      const sure = named.filter((m) => m.telemetry?.stage === "Main" && m.telemetry.hasPreStep);
+      if (count === sure.length) return sure;
+      const all = named.filter((m) => sure.includes(m) || neverRan.includes(m));
+      return count === all.length ? all : [];
+    };
+    const own = taken.find((m) => m.telemetry?.stage === "Main" && m.context_name === ownStep);
+    const taking = /* @__PURE__ */ new Set();
+    let behind = false;
+    for (const pre of pres) {
+      const main = mainsOf(pre).find((m) => !taking.has(m));
+      if (!main) continue;
+      taking.add(main);
+      if (behind && main.context_name) pre.context_name = main.context_name;
+      if (main === own) behind = true;
+    }
+  }
   const ran = taken.filter((s) => !s.skipped);
   const steps = ran.map((s) => {
     const step = { name: s.name, started_at: s.started_at, completed_at: null };
@@ -26064,7 +26091,7 @@ function parseWorkerSteps(content) {
   }
   return steps;
 }
-async function readWorkerSteps(diagDir) {
+async function readWorkerSteps(diagDir, ownStep) {
   const files = await import_fs6.promises.readdir(diagDir);
   const workerLogs = files.filter((f) => f.startsWith("Worker_")).sort();
   if (workerLogs.length === 0) return [];
@@ -26072,8 +26099,11 @@ async function readWorkerSteps(diagDir) {
     path4.join(diagDir, workerLogs[workerLogs.length - 1]),
     "utf8"
   );
-  return parseWorkerSteps(content);
+  return parseWorkerSteps(content, ownStep);
 }
+
+// src/phase.ts
+var STARTED_IN_PRE = "cargowall-started-in-pre";
 
 // src/summary.ts
 var AUDIT_LOG = "/tmp/cargowall-audit.json";
@@ -26100,7 +26130,8 @@ async function generateSummary(opts = { render: true }) {
     let stepsJson = "[]";
     try {
       const diagDir = await findDiagDir();
-      const workerSteps = diagDir ? await readWorkerSteps(diagDir) : [];
+      const ownStep = getState(STARTED_IN_PRE) === "true" ? process.env.GITHUB_ACTION : void 0;
+      const workerSteps = diagDir ? await readWorkerSteps(diagDir, ownStep) : [];
       if (workerSteps.length > 0) {
         stepsJson = JSON.stringify(workerSteps);
         info(`Built ${workerSteps.length} steps from the runner Worker log`);

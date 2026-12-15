@@ -1,0 +1,163 @@
+name: Test start-phase
+
+# Starting cargowall from the action's pre step (`start-phase: pre`). The
+# other end-to-end jobs are in test.yml; they reference the action by a local
+# path, for which the runner runs no pre step.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test-start-phase-pre-refused:
+    name: start-phase pre with no pre step fails the step (#126)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    # The runner runs no pre step for an action referenced by a local path,
+    # so nothing has started when the main step runs. Other actions' pre
+    # steps have run by then, so a start now would not be the one asked for:
+    # the step fails, and starts nothing.
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+
+      - name: Keep resolv.conf as it is before the step
+        run: cat /etc/resolv.conf > "$RUNNER_TEMP/resolv.conf.before"
+
+      - name: Setup CargoWall
+        id: cargowall
+        continue-on-error: true
+        uses: ./
+        with:
+          start-phase: pre
+          mode: enforce
+          offline: 'true'
+          allowed-hosts: |
+            example.org
+
+      - name: The step failed, and started nothing
+        env:
+          OUTCOME: ${{ steps.cargowall.outcome }}
+        run: |
+          if [ "$OUTCOME" != "failure" ]; then
+            echo "ERROR: the step's outcome is '$OUTCOME'; start-phase pre with no pre step must fail it"
+            exit 1
+          fi
+          if pgrep -x cargowall > /dev/null; then
+            echo "ERROR: cargowall is running: it was started late"
+            exit 1
+          fi
+          if ! cmp -s /etc/resolv.conf "$RUNNER_TEMP/resolv.conf.before"; then
+            echo "ERROR: /etc/resolv.conf changed in a refused step"
+            exit 1
+          fi
+          echo "Refused, with nothing started and resolv.conf untouched"
+
+  test-start-phase-pre:
+    name: A start from the pre step filters a later pre step (#126)
+    # The runner runs a pre step only for an action referenced as
+    # owner/repo@ref, never by a local path, and `uses:` takes no expression.
+    # So this job runs main's copy of the action and of the probe. On a pull
+    # request that is not the change under test, and the job is skipped; a
+    # change to the pre step is proved here only once it is on main.
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Start CargoWall
+        id: cargowall
+        uses: code-cargo/cargowall-action@main
+        with:
+          start-phase: pre
+          mode: enforce
+          offline: 'true'
+          allowed-hosts: |
+            github.com
+
+      # Its pre step runs after cargowall's and before any step's main.
+      - name: Probe
+        id: probe
+        uses: code-cargo/cargowall-action/.github/actions/pre-probe@main
+        with:
+          allowed-url: https://github.com
+          blocked-url: https://example.com
+
+      - name: cargowall filtered the pre step of the probe, and saw it as that step
+        env:
+          SUPPORTED: ${{ steps.cargowall.outputs.supported }}
+          PID: ${{ steps.cargowall.outputs.pid }}
+        run: |
+          # The outputs come from the main step, which only reports the pre step's start.
+          if [ "$SUPPORTED" != "true" ] || [ "$(ps -o comm= -p "$PID" 2> /dev/null)" != "cargowall" ]; then
+            echo "ERROR: the step's outputs (supported='$SUPPORTED', pid='$PID') don't name a running cargowall"
+            exit 1
+          fi
+          python3 - "$RUNNER_TEMP/pre-probe.json" /tmp/cargowall-audit.json << 'PY'
+          import json, sys
+          from datetime import datetime
+
+          def when(stamp):
+              # RFC 3339 with up to nine fractional digits; fromisoformat takes six.
+              head, dot, rest = stamp.replace('Z', '+00:00').partition('.')
+              if not dot:
+                  return datetime.fromisoformat(head)
+              return datetime.fromisoformat(f"{head}.{rest[:-6][:6]:0<6}{rest[-6:]}")
+
+          record = json.load(open(sys.argv[1]))
+          events = [json.loads(line) for line in open(sys.argv[2]) if line.strip()]
+          print(json.dumps(record, indent=2))
+          failed = False
+          if not record['allowed']['reached']:
+              print('ERROR: the allowed request did not get through in the pre step')
+              failed = True
+          if record['blocked']['reached']:
+              print('ERROR: the disallowed request got through in the pre step')
+              failed = True
+          # The step's process is forked before its script takes the time.
+          seen = [e for e in events if e['event_type'] == 'step_boundary' and e.get('step_id') == 'probe'
+                  and when(e['timestamp']) < when(record['started'])]
+          if not seen:
+              print("ERROR: cargowall has no step boundary for the probe's pre step")
+              failed = True
+          blocks = [e for e in events if e['event_type'] == 'dns_blocked'
+                    and e.get('dst_hostname', '').rstrip('.') == 'example.com']
+          if not blocks:
+              print('ERROR: cargowall recorded no block of example.com')
+              failed = True
+          if failed:
+              sys.exit(1)
+          print(f"The probe's pre step ran as step ordinal {seen[0].get('step_ordinal')}, and its request to "
+                f"example.com was blocked ({len(blocks)} dns_blocked, step ordinal {blocks[0].get('step_ordinal')})")
+          PY
+
+      # The post step names the pre step's traffic from the runner's Worker
+      # log: a "Pre <name>" step whose telemetry says Pre, and a main step of
+      # that name whose telemetry says it has a pre step and gives its
+      # context name. The format is the runner's own, so this is where a
+      # change to it shows.
+      - name: The runner's log has the records a pre step is named from
+        run: |
+          LOG=$(ls -t /home/runner/actions-runner/cached/*/_diag/Worker_*.log \
+            /home/runner/actions-runner/cached/_diag/Worker_*.log \
+            /home/runner/actions-runner/_diag/Worker_*.log 2> /dev/null | head -1)
+          test -n "$LOG"
+          # What the log has for one step: from its Processing line to the next step's.
+          records() {
+            awk -v line="Processing step: DisplayName='$1'" \
+              'index($0, line) { on = 1; next } /Processing step: DisplayName=/ { on = 0 } on' "$LOG"
+          }
+          if ! records 'Pre Probe' | grep -q '"stage": "Pre"'; then
+            echo "ERROR: no step 'Pre Probe' with Pre telemetry in $LOG"
+            exit 1
+          fi
+          MAIN=$(records 'Probe')
+          for want in '"stage": "Main"' '"stepContextName": "probe"' '"hasPreStep": true'; do
+            if ! grep -qF "$want" <<< "$MAIN"; then
+              echo "ERROR: the telemetry of step 'Probe' lacks $want"
+              exit 1
+            fi
+          done
+          echo "The Worker log has 'Pre Probe' as a Pre step, and 'Probe' with context name probe and a pre step"

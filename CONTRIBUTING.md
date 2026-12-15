@@ -20,6 +20,8 @@ npm run build
 
 The `dist/` directory must be committed — GitHub Actions runs the compiled output directly.
 
+`action.yml` names three bundles, one per phase of the step: `dist/pre`, `dist/main` and `dist/post`. The runner runs the pre step for every job that uses the action, so a bundle missing from the commit fails all of them. It runs no pre step for an action referenced by a local path, which is how this repository's own workflows reference it: `.github/workflows/test-start-phase.yml` runs main's copy instead, so a change to the pre step is exercised there only after it merges. To try one before that, push the branch and point a scratch workflow's `uses:` at its commit.
+
 ### Bumping the cargowall version
 
 `CARGOWALL_VERSION` in `src/setup.ts` is pinned alongside `CARGOWALL_DIGESTS`,
