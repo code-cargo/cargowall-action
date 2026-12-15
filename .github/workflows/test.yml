@@ -402,20 +402,22 @@ jobs:
           # — only a completed connection proves the resolved IPs were allowlisted.
           # Without search-domains the bare `archive` rule would not cover
           # archive.ubuntu.com; it connects only because `.ubuntu.com` is stripped
-          # to `archive`, which matches. Canonical's mirrors round-robin through an
-          # 185.125.190.0/24 range these Azure runners can't reach on :443, and curl
-          # does not fail over across A records on a connect timeout, so retry to get
-          # a re-resolution that fronts a reachable (91.189.x) IP; -4 skips the dead
-          # IPv6 path.
+          # to `archive`, which matches. Any HTTP answer counts, whatever its status:
+          # most of the mirror's addresses answer this request with a 403, and an
+          # answer of any status took a completed connection, where a block gives
+          # none. Canonical's mirrors round-robin through an 185.125.190.0/24 range
+          # these Azure runners can't reach on :443, and curl does not fail over
+          # across A records on a connect timeout, so retry to get a re-resolution
+          # that fronts a reachable (91.189.x) IP; -4 skips the dead IPv6 path.
           ok=""
           for i in 1 2 3 4 5; do
-            if curl -sf -4 --connect-timeout 5 --max-time 15 https://archive.ubuntu.com > /dev/null; then
+            if curl -s -4 --connect-timeout 5 --max-time 15 https://archive.ubuntu.com > /dev/null; then
               ok=1; break
             fi
-            echo "attempt $i: archive.ubuntu.com mirror IP unreachable, retrying"
+            echo "attempt $i: no HTTP answer from archive.ubuntu.com, retrying"
             sleep 3
           done
-          [ -n "$ok" ] || { echo "ERROR: archive.ubuntu.com unreachable after retries; suffix-strip match unverified"; exit 1; }
+          [ -n "$ok" ] || { echo "ERROR: no HTTP answer from archive.ubuntu.com after retries; suffix-strip match unverified"; exit 1; }
           echo "Connected to archive.ubuntu.com (.ubuntu.com stripped -> matched 'archive' rule)"
 
       - name: Test bypass for an unmatched name under a search domain (forwarded, not refused)
