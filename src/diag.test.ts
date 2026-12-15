@@ -242,6 +242,55 @@ describe('parseWorkerSteps context names', () => {
     expect(names('some-other-step')).toEqual([undefined, undefined, undefined, undefined, undefined])
   })
 
+  // Steps of one name behind cargowall, where a main step never ran: it was
+  // skipped by its if:, or failed on it, which leaves no Skipping line.
+  const skipped = (s: number, name: string): string => [processing(s, name), skipping(s)].join('\n')
+  const failedOnIf = (s: number, name: string): string =>
+    [processing(s, name), `${at(s)} StepsRunner] Evaluating: (success() && nope())`].join('\n')
+  const preNames = (pres: number, ...mains: string[]): (string | undefined)[] =>
+    parseWorkerSteps(
+      [
+        pre(1, 'Start CargoWall'),
+        ...Array.from({ length: pres }, (_, i) => pre(2 + i, 'Run acme/cache@v1')),
+        withPre(5, 'Start CargoWall', 'cargowall'),
+        ...mains,
+        processing(9, 'Post Start CargoWall'),
+      ].join('\n'),
+      'cargowall'
+    )
+      .filter(s => s.name === 'Pre Run acme/cache@v1')
+      .map(s => s.context_name)
+
+  it('keeps the place of a main step that never ran, so its pre step takes no later step’s name', () => {
+    for (const neverRan of [skipped, failedOnIf]) {
+      expect(
+        preNames(2, neverRan(6, 'Run acme/cache@v1'), withPre(7, 'Run acme/cache@v1', '__acme_cache_2'))
+      ).toEqual([undefined, '__acme_cache_2'])
+      expect(
+        preNames(2, withPre(6, 'Run acme/cache@v1', '__acme_cache'), neverRan(7, 'Run acme/cache@v1'))
+      ).toEqual(['__acme_cache', undefined])
+    }
+  })
+
+  it('keeps no place for a step that never ran when the steps that ran account for every pre step', () => {
+    // One pre step, and one main step that says it has one: the skipped
+    // step of that name is some other step, with no pre step.
+    expect(preNames(1, skipped(6, 'Run acme/cache@v1'), withPre(7, 'Run acme/cache@v1', 'cache'))).toEqual(['cache'])
+  })
+
+  it('names no pre step of a name when the count doesn’t say whose they are', () => {
+    // Two pre steps, one main step that says it has one, two that never
+    // ran: one of those two has the other pre step, on either side.
+    expect(
+      preNames(
+        2,
+        skipped(6, 'Run acme/cache@v1'),
+        withPre(7, 'Run acme/cache@v1', 'cache'),
+        skipped(8, 'Run acme/cache@v1')
+      )
+    ).toEqual([undefined, undefined])
+  })
+
   it('leaves the main and post steps’ names as they are under a pre start', () => {
     const rest = (own?: string): unknown =>
       parseWorkerSteps(JOB, own)
