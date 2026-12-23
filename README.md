@@ -250,6 +250,36 @@ For complex configurations, give the job's rules as a JSON file:
 - **When the file sets `sudoLockdown`:** with no API in play, the start step announces the file's lockdown, not the input; with one, it notes the file's value as the fallback. Either way, once cargowall is ready and no policy loaded, it reports the lockdown cargowall applied.
 - **A file that can't serve fails the step.** Before DNS is touched or cargowall starts, the step refuses a file that's missing, isn't a JSON object, breaks the key or port rules above, or has a rule cargowall would drop or never match: a `type` other than `hostname` or `cidr`, an empty `value`, a job rule whose `action` isn't `allow` or `deny` (a job rule needs one), a step rule whose `action` is anything but `allow` (or left out), or a `defaultAction` other than `allow` or `deny`. These values are lowercase. A hostname rule's `value` must be a name a DNS query can carry: ASCII labels of letters, digits, hyphens and underscores (punycode for an international name), or a whole-label `*` or `**`, separated by single dots, with no leading or trailing dot and one host per rule. An IP address goes in a `cidr` rule, and ports in `ports`. A `sudoLockdown.allowCommands` entry must be a bare absolute path of letters, digits and `._+@/-`, since cargowall drops any arguments and splits entries on commas, and sudoers reads other characters as its own syntax. A file that passes these checks but that cargowall can't load, such as one with a rule whose value it can't parse (an invalid CIDR), fails the step too: [cargowall refuses to start](#cargowall-refused-to-start) on a configuration that doesn't load, whatever `fail-on-unsupported` says.
 
+### Starting Before Other Actions' Pre Steps
+
+An action can have a pre step. The runner runs every pre step before any step's main part, in the order the steps are listed. CargoWall starts in its main step by default, so by then every other action's pre step has run, unfiltered and unrecorded. `start-phase: pre` starts it from its own pre step instead:
+
+```yaml
+steps:
+  - uses: code-cargo/cargowall-action@<sha>
+    with:
+      start-phase: pre
+      allowed-hosts: |
+        registry.npmjs.org
+
+  - uses: some/action-with-a-pre-step@v1   # its pre step is now filtered
+  - uses: actions/checkout@v6
+```
+
+- **List the CargoWall step first.** Pre steps run in step order, so one listed before CargoWall's has finished before it starts.
+- **The inputs are read before any step has run.** They can't depend on an earlier step or on files from checkout, so not on a [`config-file`](#with-config-file) in the repository or a `binary-path` built in the job. The policy from CodeCargo is fetched as usual. The main step reads the inputs again, and fails if one reads differently than it did in the pre step: cargowall would be running with something other than what the workflow says.
+- **Reference the action as `owner/repo@ref`.** The runner runs no pre step for an action referenced by a local path. The main step then fails, and starts nothing: other actions' pre steps have already run, so a start there would not be the one asked for.
+- **The step's `if:` does not apply to its pre step.** The runner decides a pre step by the action's own condition, which is always.
+- **Under `mode: enforce`, later actions' pre steps are blocked from what the rules don't allow**, as their main steps are. What an action downloads in its pre step has to be allowed.
+- **A start that fails stops the main steps, not the other pre steps.** The runner runs those whatever came before, and without cargowall they run unfiltered.
+
+It doesn't reach back before the first pre step: the runner's own setup, its download of the job's actions, and the job's container and services all come earlier.
+
+With the default, `start-phase: main`, the pre step does nothing, but every job that uses the action has it:
+
+- **A job lists it**, as "Pre" and the step's name, and lists the post step even when the step itself is skipped by its `if:`.
+- **The runner evaluates the step's `with:` for it, before any step has run.** A reference to an earlier step's output is empty that early, which the pre step ignores. An expression that fails on an empty value fails the job there: `fromJSON(steps.hosts.outputs.json)` does, and `fromJSON(steps.hosts.outputs.json || '{}')` doesn't.
+
 ### Experimental: L7 Destination Identity (v2 Preview)
 
 > **Experimental.** `container-egress` and `tls-sni` expose cargowall v2
@@ -340,6 +370,7 @@ Worth knowing before you enable it:
 | Input                        | Description                                                                                                                                                                                                                                                                            | Default                                        |
 |------------------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|------------------------------------------------|
 | `mode`                       | Enforcement mode: `enforce` (block) or `audit` (log only)                                                                                                                                                                                                                              | `enforce`                                      |
+| `start-phase`                | Which of the step's phases starts cargowall: `main`, the step itself, or `pre`, its pre step, ahead of the pre steps of the actions listed after it. See [Starting Before Other Actions' Pre Steps](#starting-before-other-actions-pre-steps)                                          | `main`                                         |
 | `allowed-hosts`              | Allowed hostnames, one per line. Matches subdomains, supports `*`/`**` wildcards, and allows all ports unless you append `:port` (`;`-separated for several). See [How Hostnames Match](#how-hostnames-match)                                                                                                       |                                                |
 | `allowed-cidrs`              | Allowed CIDR blocks, one per line                                                                                                                                                                                                                                                      |                                                |
 | `search-domains`             | Extra DNS search-domain suffixes, one per line — stripped before hostname-rule matching and bypassed for unmatched DNS queries. The detected cloud provider's suffixes are added [automatically](#with-dns-search-domains). Each suffix needs ≥2 labels and cannot be a public suffix. |                                                |
@@ -382,6 +413,8 @@ Worth knowing before you enable it:
 - if: steps.cargowall.outputs.supported != 'true'
   run: echo "::warning::CargoWall is not active — egress is unfiltered"
 ```
+
+Under `start-phase: pre` the main step sets both outputs from what its pre step's start came to, so they read the same either way.
 
 When the step itself fails — `fail-on-unsupported: true`, an invalid input, or a layer the job asked to enforce that the runner can't apply (see [CargoWall refused to start](#cargowall-refused-to-start)) — the action fails without setting outputs, so neither output is readable.
 

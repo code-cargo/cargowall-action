@@ -19,6 +19,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 
 vi.mock('@actions/core', () => ({
   getInput: vi.fn(),
+  getState: vi.fn(() => ''),
   getIDToken: vi.fn(async () => 'oidc-token'),
   startGroup: vi.fn(),
   endGroup: vi.fn(),
@@ -51,6 +52,7 @@ vi.mock('fs', () => ({
 import * as core from '@actions/core'
 import * as exec from '@actions/exec'
 import { promises as fsp } from 'fs'
+import { findDiagDir, readWorkerSteps } from './diag'
 import { generateSummary } from './summary'
 
 /** Inputs not named fall back to '' — token stays empty so the API path skips. */
@@ -165,6 +167,34 @@ describe('generateSummary outcome split', () => {
     await generateSummary({ render: true })
 
     expect(exec.exec).not.toHaveBeenCalled()
+  })
+})
+
+describe('generateSummary step names', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(core.getState).mockReturnValue('')
+    vi.mocked(fsp.stat).mockResolvedValue({ size: 1024 } as Awaited<ReturnType<typeof fsp.stat>>)
+    vi.mocked(findDiagDir).mockResolvedValue('/diag')
+    vi.mocked(readWorkerSteps).mockResolvedValue([{ name: 'Build', started_at: null, completed_at: null }])
+    process.env.GITHUB_ACTION = '__code-cargo_cargowall-action'
+    withInputs({ 'audit-summary': 'true' })
+    scriptExec([{ code: 0, stdout: '# summary' }])
+  })
+
+  it('reads the steps with no step of its own to place pre steps by, after a start in the main step', async () => {
+    await generateSummary({ render: true })
+
+    expect(readWorkerSteps).toHaveBeenCalledWith('/diag', undefined)
+    expect(execArgs(0)).toContain(JSON.stringify([{ name: 'Build', started_at: null, completed_at: null }]))
+  })
+
+  it('reads them with its own step’s context name after a start in the pre step', async () => {
+    vi.mocked(core.getState).mockImplementation((name: string) => (name === 'cargowall-started-in-pre' ? 'true' : ''))
+
+    await generateSummary({ render: true })
+
+    expect(readWorkerSteps).toHaveBeenCalledWith('/diag', '__code-cargo_cargowall-action')
   })
 })
 
