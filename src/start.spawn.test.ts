@@ -390,12 +390,12 @@ describe('start() argument construction', () => {
       })
     })
 
-    it('announces an inputs-only enforcing run with the preview exactly as before', async () => {
+    it('announces an inputs-only enforcing run with egress enforcement exactly as before', async () => {
       withInputs({ 'container-egress': 'enforce', 'sudo-lockdown': 'true' })
       await start()
       expect(announced()).toEqual({
         notices: [
-          expect.stringContaining('v2 preview enforcement is ON (--container-egress=enforce)'),
+          expect.stringContaining('container-egress enforcement is ON (--container-egress=enforce)'),
           'CargoWall firewall is active. Network egress is being filtered.',
         ],
         posture: ['  Mode: enforce', '  Sudo lockdown: true'],
@@ -679,7 +679,7 @@ describe('start() argument construction', () => {
     })
   })
 
-  describe('v2-preview postures (container-egress / tls-sni)', () => {
+  describe('container-egress / tls-sni postures', () => {
     it('passes neither flag by default, so the --github-action preset owns the posture', async () => {
       withInputs({})
       const args = await cargowallArgs()
@@ -701,11 +701,11 @@ describe('start() argument construction', () => {
       expect(args.some(a => a.startsWith('--container-egress'))).toBe(false)
     })
 
-    it('notices the experimental enforcement when it can actually drop', async () => {
+    it('notices the enforcement when it can actually drop', async () => {
       withInputs({ 'container-egress': 'enforce' })
       await cargowallArgs()
       expect(core.notice).toHaveBeenCalledWith(
-        expect.stringContaining('v2 preview enforcement is ON')
+        expect.stringContaining('container-egress enforcement is ON')
       )
     })
 
@@ -715,7 +715,7 @@ describe('start() argument construction', () => {
       // The step already carries "connections logged but NOT blocked"; a second
       // annotation claiming enforcement would contradict it.
       expect(core.notice).not.toHaveBeenCalledWith(
-        expect.stringContaining('v2 preview enforcement')
+        expect.stringContaining('container-egress enforcement')
       )
     })
 

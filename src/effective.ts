@@ -12,23 +12,24 @@
 export const AUDIT_NOTICE = 'CargoWall running in AUDIT MODE - connections logged but NOT blocked'
 
 /**
- * The v2 preview notice for an enforcing run. Never alongside the audit
- * notice: announcing enforcement next to "connections logged but NOT blocked"
- * would put two contradictory annotations on the same step.
+ * The notice for an enforcing run whose cgroup egress hook enforces. Never
+ * alongside the audit notice: announcing enforcement next to "connections
+ * logged but NOT blocked" would put two contradictory annotations on the same
+ * step.
  */
-export function previewNotice(mode: string, postureFlags: string[]): string | null {
+export function egressEnforceNotice(mode: string, postureFlags: string[]): string | null {
   if (mode === 'audit' || !postureFlags.includes('--container-egress=enforce')) return null
   return (
-    `CargoWall v2 preview enforcement is ON (${postureFlags.join(' ')}) - these knobs are ` +
-    `experimental and can block traffic that an L4-only policy allowed`
+    `CargoWall container-egress enforcement is ON (${postureFlags.join(' ')}) - ` +
+    `it can block traffic that an L4-only policy allowed`
   )
 }
 
 /** The notices that announce `mode` as the run's mode. */
 export function modeNotices(mode: string, postureFlags: string[]): string[] {
   if (mode === 'audit') return [AUDIT_NOTICE]
-  const preview = previewNotice(mode, postureFlags)
-  return preview ? [preview] : []
+  const egress = egressEnforceNotice(mode, postureFlags)
+  return egress ? [egress] : []
 }
 
 /**

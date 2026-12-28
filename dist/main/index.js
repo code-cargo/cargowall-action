@@ -26715,14 +26715,14 @@ function setDefaultCertPath(env) {
 
 // src/effective.ts
 var AUDIT_NOTICE = "CargoWall running in AUDIT MODE - connections logged but NOT blocked";
-function previewNotice(mode, postureFlags) {
+function egressEnforceNotice(mode, postureFlags) {
   if (mode === "audit" || !postureFlags.includes("--container-egress=enforce")) return null;
-  return `CargoWall v2 preview enforcement is ON (${postureFlags.join(" ")}) - these knobs are experimental and can block traffic that an L4-only policy allowed`;
+  return `CargoWall container-egress enforcement is ON (${postureFlags.join(" ")}) - it can block traffic that an L4-only policy allowed`;
 }
 function modeNotices(mode, postureFlags) {
   if (mode === "audit") return [AUDIT_NOTICE];
-  const preview = previewNotice(mode, postureFlags);
-  return preview ? [preview] : [];
+  const egress = egressEnforceNotice(mode, postureFlags);
+  return egress ? [egress] : [];
 }
 function modeEcho(mode, apiFailurePosture) {
   if (apiFailurePosture === null) return mode;
@@ -27095,7 +27095,7 @@ async function start() {
   const jobId = getInput("job-id");
   if (jobId) info(`  Job run ID: ${jobId}`);
   info(`  Sudo lockdown: ${sudoLockdownEcho(sudoLockdown, apiFailurePosture !== null, config?.sudoLockdown ?? null)}`);
-  if (postureFlags.length > 0) info(`  v2 preview postures: ${postureFlags.join(" ")}`);
+  if (postureFlags.length > 0) info(`  Egress postures: ${postureFlags.join(" ")}`);
   const hostEcho = [...host.args, host.cloudProvider && `cloud-provider=${host.cloudProvider}`].filter(Boolean);
   if (hostEcho.length > 0) info(`  Host settings: ${hostEcho.join(" ")}`);
   info(`  DNS upstream: ${dnsUpstream}`);

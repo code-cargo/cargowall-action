@@ -1,10 +1,10 @@
-name: Test L7 Destination Identity (v2 preview)
+name: Test L7 Destination Identity
 
-# The v2-preview postures (`container-egress` / `tls-sni`) live in their own
-# workflow: they are experimental, they share one probe shape — dial an allowed
-# IP while presenting some other name, then assert the recorded verdict — and
-# keeping them out of test.yml leaves the core suite readable. The probe itself
-# is ./.github/actions/assert-l7-verdict.
+# The `container-egress` / `tls-sni` postures live in their own workflow: they
+# share one probe shape — dial an allowed IP while presenting some other name,
+# then assert the recorded verdict — and keeping them out of test.yml leaves
+# the core suite readable. The probe itself is
+# ./.github/actions/assert-l7-verdict.
 
 on:
   push:
