@@ -171,14 +171,14 @@ export async function start(): Promise<{ supported: boolean; pid: number | null 
   // Non-null only while the API flags survive, so the configuration log never
   // advertises a posture that was dropped along with them below.
   let apiFailureLabel: string | null = null
+  let apiToken: string | null = null // handed to cargowall in its environment (cargowallEnv), never as an argument
   if (apiUrl && !offline && !skipPolicyFetch) {
     args.push(`--api-url=${apiUrl}`)
     args.push(`--job-key=${github.context.job}`)
     args.push(`--api-failure-mode=${apiFailure.value}`)
     apiFailureLabel = `${apiFailure.value} (${apiFailure.reason})`
     try {
-      const idToken = await core.getIDToken('codecargo')
-      args.push(`--token=${idToken}`)
+      apiToken = await core.getIDToken('codecargo')
     } catch (error) {
       // No token means no fetch is even attempted, so this is not a retrieval
       // failure and must not trigger the api-failure-mode posture — it is a
@@ -233,7 +233,7 @@ export async function start(): Promise<{ supported: boolean; pid: number | null 
 
   // cargowall's environment is an allowlist: the job's own variables never configure it (src/env.ts).
   const cwEnv = cargowallEnv(process.env, {
-    configFile, allowedHosts, allowedCidrs, searchDomains, githubServiceHosts, azureInfraHosts, cloudProvider: host.cloudProvider,
+    configFile, allowedHosts, allowedCidrs, searchDomains, githubServiceHosts, azureInfraHosts, cloudProvider: host.cloudProvider, apiToken,
   })
   const sudo = await io.which('sudo', true)
   const trustStore = trustStoreWarning(cwEnv.trustStore, apiFailurePosture, cwEnv.preserved)

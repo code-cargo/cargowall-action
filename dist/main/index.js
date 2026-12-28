@@ -26647,6 +26647,7 @@ function cargowallEnv(job, settings) {
   env.CARGOWALL_GITHUB_SERVICE_HOSTS = settings.githubServiceHosts;
   env.CARGOWALL_AZURE_INFRA_HOSTS = settings.azureInfraHosts;
   if (settings.cloudProvider) env.CARGOWALL_CLOUD_PROVIDER = settings.cloudProvider;
+  if (settings.apiToken) env.CODECARGO_AUTH_TOKEN = settings.apiToken;
   Object.assign(env, localConfigEnv(settings));
   env.PATH = CARGOWALL_PATH;
   setDefaultCertPath(env);
@@ -27057,14 +27058,14 @@ async function start() {
     modeSupplied
   });
   let apiFailureLabel = null;
+  let apiToken = null;
   if (apiUrl && !offline && !skipPolicyFetch) {
     args.push(`--api-url=${apiUrl}`);
     args.push(`--job-key=${context2.job}`);
     args.push(`--api-failure-mode=${apiFailure.value}`);
     apiFailureLabel = `${apiFailure.value} (${apiFailure.reason})`;
     try {
-      const idToken = await getIDToken("codecargo");
-      args.push(`--token=${idToken}`);
+      apiToken = await getIDToken("codecargo");
     } catch (error2) {
       warning(
         `Failed to get OIDC token for policy fetch: ${error2}. Ensure the workflow has "permissions: id-token: write". Falling back to this step's configuration (api-failure-mode does not apply).`
@@ -27109,7 +27110,8 @@ async function start() {
     searchDomains,
     githubServiceHosts,
     azureInfraHosts,
-    cloudProvider: host.cloudProvider
+    cloudProvider: host.cloudProvider,
+    apiToken
   });
   const sudo = await which("sudo", true);
   const trustStore = trustStoreWarning(cwEnv.trustStore, apiFailurePosture, cwEnv.preserved);
