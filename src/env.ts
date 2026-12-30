@@ -146,6 +146,8 @@ export interface CargowallSettings {
   azureInfraHosts: string
   /** The cloud-provider input as hostInputs returns it: '' leaves the detection to cargowall. */
   cloudProvider: string
+  /** The CodeCargo API token for the policy fetch; null when cargowall will make none. */
+  apiToken: string | null
 }
 
 export interface CargowallEnv {
@@ -173,6 +175,8 @@ export function cargowallEnv(job: NodeJS.ProcessEnv, settings: CargowallSettings
   env.CARGOWALL_AZURE_INFRA_HOSTS = settings.azureInfraHosts
   // cargowall reads this one directly: it has no flag.
   if (settings.cloudProvider) env.CARGOWALL_CLOUD_PROVIDER = settings.cloudProvider
+  // The policy fetch's token reaches cargowall here, never as an argument.
+  if (settings.apiToken) env.CODECARGO_AUTH_TOKEN = settings.apiToken
   Object.assign(env, localConfigEnv(settings))
 
   env.PATH = CARGOWALL_PATH

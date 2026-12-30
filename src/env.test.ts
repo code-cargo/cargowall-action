@@ -19,6 +19,7 @@ const SETTINGS = {
   githubServiceHosts: 'github.com,api.github.com',
   azureInfraHosts: 'trafficmanager.net',
   cloudProvider: '',
+  apiToken: null,
 }
 
 /**
@@ -109,6 +110,13 @@ describe('cargowallEnv', () => {
     const { env, preserved } = cargowallEnv(jobEnv(), { ...SETTINGS, cloudProvider: 'azure' })
     expect(env.CARGOWALL_CLOUD_PROVIDER).toBe('azure')
     expect(preserved.CARGOWALL_CLOUD_PROVIDER).toBe('azure')
+  })
+
+  it("sets the API token from the step's settings, never from a CODECARGO_AUTH_TOKEN the job set", () => {
+    expect(cargowallEnv(jobEnv(), SETTINGS).env.CODECARGO_AUTH_TOKEN).toBeUndefined()
+    const { env, preserved } = cargowallEnv(jobEnv(), { ...SETTINGS, apiToken: 'oidc-token' })
+    expect(env.CODECARGO_AUTH_TOKEN).toBe('oidc-token')
+    expect(preserved.CODECARGO_AUTH_TOKEN).toBe('oidc-token')
   })
 
   it("sets the host lists from the step, over the job's", () => {

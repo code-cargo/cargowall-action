@@ -180,6 +180,48 @@ describe('start() and the environment it hands cargowall', () => {
     }
   })
 
+  // The policy fetch's token is cargowall's to read from its environment:
+  // the argument list names the variable and never carries the value.
+  it('hands cargowall the API token in its environment, and in no argument', async () => {
+    withInputs({ mode: 'enforce', 'api-url': 'https://app.codecargo.com' })
+    const argv = await sudoArgs()
+    const env = vi.mocked(spawn).mock.calls.at(-1)?.[2]?.env as NodeJS.ProcessEnv
+    expect(env.CODECARGO_AUTH_TOKEN).toBe('oidc-token')
+    expect(argv[0].slice('--preserve-env='.length).split(',')).toContain('CODECARGO_AUTH_TOKEN')
+    expect(argv).toContain('--api-url=https://app.codecargo.com')
+    expect(argv.filter(a => a.includes('oidc-token') || a.startsWith('--token'))).toEqual([])
+    // The token is the one minted for the CodeCargo API: with another
+    // audience the API refuses it, and cargowall runs this step's rules.
+    expect(core.getIDToken).toHaveBeenCalledWith('codecargo')
+    // Nothing the step logs, saves, outputs, writes or runs carries the value.
+    const said = [core.info, core.notice, core.warning, core.error, core.saveState, core.setOutput, fsp.writeFile, exec.exec]
+      .flatMap(fn => vi.mocked(fn as (...args: unknown[]) => unknown).mock.calls.flat(2))
+    expect(said.map(String).filter(s => s.includes('oidc-token'))).toEqual([])
+  })
+
+  it.each([
+    ['offline', { 'api-url': 'https://app.codecargo.com', offline: 'true' }],
+    ['skipping the policy fetch', { 'api-url': 'https://app.codecargo.com', 'skip-policy-fetch': 'true' }],
+    ['with no api-url', {}],
+  ])('asks for no token and sets none when %s', async (_name, inputs) => {
+    withInputs({ mode: 'enforce', ...inputs })
+    const argv = await sudoArgs()
+    const env = vi.mocked(spawn).mock.calls.at(-1)?.[2]?.env as NodeJS.ProcessEnv
+    expect(core.getIDToken).not.toHaveBeenCalled()
+    expect(env.CODECARGO_AUTH_TOKEN).toBeUndefined()
+    expect(argv[0]).not.toContain('CODECARGO_AUTH_TOKEN')
+  })
+
+  it('sets no token when the job cannot get one', async () => {
+    withInputs({ mode: 'enforce', 'api-url': 'https://app.codecargo.com' })
+    vi.mocked(core.getIDToken).mockRejectedValue(new Error('no id-token permission'))
+    const argv = await sudoArgs()
+    const env = vi.mocked(spawn).mock.calls.at(-1)?.[2]?.env as NodeJS.ProcessEnv
+    expect(env.CODECARGO_AUTH_TOKEN).toBeUndefined()
+    expect(argv[0]).not.toContain('CODECARGO_AUTH_TOKEN')
+    expect(argv.some(a => a.startsWith('--api-url'))).toBe(false)
+  })
+
   // One of cargowall's own variables in the job's environment stops the
   // step before anything is read, written or run: none would reach
   // cargowall, and a run without it could be weaker than the workflow asked
