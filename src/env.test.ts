@@ -112,7 +112,7 @@ describe('cargowallEnv', () => {
     expect(preserved.CARGOWALL_CLOUD_PROVIDER).toBe('azure')
   })
 
-  it("sets the API token only from the step's own, never the job's", () => {
+  it("sets the API token from the step's settings, never from a CODECARGO_AUTH_TOKEN the job set", () => {
     expect(cargowallEnv(jobEnv(), SETTINGS).env.CODECARGO_AUTH_TOKEN).toBeUndefined()
     const { env, preserved } = cargowallEnv(jobEnv(), { ...SETTINGS, apiToken: 'oidc-token' })
     expect(env.CODECARGO_AUTH_TOKEN).toBe('oidc-token')

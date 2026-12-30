@@ -190,6 +190,13 @@ describe('start() and the environment it hands cargowall', () => {
     expect(argv[0].slice('--preserve-env='.length).split(',')).toContain('CODECARGO_AUTH_TOKEN')
     expect(argv).toContain('--api-url=https://app.codecargo.com')
     expect(argv.filter(a => a.includes('oidc-token') || a.startsWith('--token'))).toEqual([])
+    // The token is the one minted for the CodeCargo API: with another
+    // audience the API refuses it, and cargowall runs this step's rules.
+    expect(core.getIDToken).toHaveBeenCalledWith('codecargo')
+    // Nothing the step logs, saves, outputs, writes or runs carries the value.
+    const said = [core.info, core.notice, core.warning, core.error, core.saveState, core.setOutput, fsp.writeFile, exec.exec]
+      .flatMap(fn => vi.mocked(fn as (...args: unknown[]) => unknown).mock.calls.flat(2))
+    expect(said.map(String).filter(s => s.includes('oidc-token'))).toEqual([])
   })
 
   it.each([

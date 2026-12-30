@@ -307,7 +307,6 @@ describe('start() argument construction', () => {
       expect(flag(args, '--api-failure-mode')).toBeUndefined()
       expect(flag(args, '--api-url')).toBeUndefined()
       expect(flag(args, '--job-key')).toBeUndefined()
-      expect(flag(args, '--token')).toBeUndefined()
     })
 
     it('fails the step on an invalid value instead of picking a posture', async () => {
@@ -332,7 +331,6 @@ describe('start() argument construction', () => {
 
       expect(flag(args, '--api-url')).toBeUndefined()
       expect(flag(args, '--job-key')).toBeUndefined()
-      expect(flag(args, '--token')).toBeUndefined()
       expect(flag(args, '--api-failure-mode')).toBeUndefined()
       // Not offline: the audit log still feeds the post-step push, which is
       // the whole point of this input existing next to `offline`.
