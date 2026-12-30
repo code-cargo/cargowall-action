@@ -206,7 +206,7 @@ export async function start(): Promise<{ supported: boolean; pid: number | null 
   // run's mode.
   const apiFailurePosture = apiFailureLabel === null ? null : apiFailure.value
   if (apiFailurePosture === null) {
-    for (const notice of modeNotices(mode, postureFlags)) core.notice(notice)
+    for (const notice of modeNotices(mode)) core.notice(notice)
   }
 
   // Log configuration
@@ -400,7 +400,6 @@ export async function start(): Promise<{ supported: boolean; pid: number | null 
       inputSudoLockdown: sudoLockdown,
       effective: parseModeFile(await readFreshStateFile(MODE_FILE, spawnedAtMs)),
       downgraded: (await readDowngradeFile(spawnedAtMs)) !== null,
-      postureFlags,
       pinnedBinary,
       postures,
       fileSetsLockdown: config?.sudoLockdown != null,
