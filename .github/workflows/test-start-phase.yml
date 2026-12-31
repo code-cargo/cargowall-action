@@ -140,10 +140,18 @@ jobs:
       # change to it shows.
       - name: The runner's log has the records a pre step is named from
         run: |
-          LOG=$(ls -t /home/runner/actions-runner/cached/*/_diag/Worker_*.log \
-            /home/runner/actions-runner/cached/_diag/Worker_*.log \
-            /home/runner/actions-runner/_diag/Worker_*.log 2> /dev/null | head -1)
-          test -n "$LOG"
+          # The log is in _diag beside the bin directory this job's Worker
+          # runs from, wherever the image installs the runner: the path has
+          # moved between images, and a list of known ones goes stale.
+          if ! WORKER=$(readlink "/proc/$(pgrep -o -x Runner.Worker)/exe"); then
+            echo "ERROR: no Runner.Worker process to find the runner's log from"
+            exit 1
+          fi
+          LOG=$(ls -t "${WORKER%/bin/Runner.Worker}"/_diag/Worker_*.log 2> /dev/null | head -1)
+          if [ -z "$LOG" ]; then
+            echo "ERROR: no Worker log in _diag beside $WORKER"
+            exit 1
+          fi
           # What the log has for one step: from its Processing line to the next step's.
           records() {
             awk -v line="Processing step: DisplayName='$1'" \
