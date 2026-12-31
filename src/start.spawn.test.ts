@@ -390,14 +390,11 @@ describe('start() argument construction', () => {
       })
     })
 
-    it('announces an inputs-only enforcing run with the preview exactly as before', async () => {
+    it('announces an inputs-only enforcing run, with no notice of its own for an enforcing egress hook', async () => {
       withInputs({ 'container-egress': 'enforce', 'sudo-lockdown': 'true' })
       await start()
       expect(announced()).toEqual({
-        notices: [
-          expect.stringContaining('v2 preview enforcement is ON (--container-egress=enforce)'),
-          'CargoWall firewall is active. Network egress is being filtered.',
-        ],
+        notices: ['CargoWall firewall is active. Network egress is being filtered.'],
         posture: ['  Mode: enforce', '  Sudo lockdown: true'],
       })
     })
@@ -679,7 +676,7 @@ describe('start() argument construction', () => {
     })
   })
 
-  describe('v2-preview postures (container-egress / tls-sni)', () => {
+  describe('container-egress / tls-sni postures', () => {
     it('passes neither flag by default, so the --github-action preset owns the posture', async () => {
       withInputs({})
       const args = await cargowallArgs()
@@ -701,22 +698,13 @@ describe('start() argument construction', () => {
       expect(args.some(a => a.startsWith('--container-egress'))).toBe(false)
     })
 
-    it('notices the experimental enforcement when it can actually drop', async () => {
-      withInputs({ 'container-egress': 'enforce' })
-      await cargowallArgs()
-      expect(core.notice).toHaveBeenCalledWith(
-        expect.stringContaining('v2 preview enforcement is ON')
-      )
-    })
-
-    it('stays silent about enforcement under mode: audit, which defers every drop', async () => {
-      withInputs({ mode: 'audit', 'container-egress': 'enforce', 'tls-sni': 'enforce' })
-      await cargowallArgs()
-      // The step already carries "connections logged but NOT blocked"; a second
-      // annotation claiming enforcement would contradict it.
-      expect(core.notice).not.toHaveBeenCalledWith(
-        expect.stringContaining('v2 preview enforcement')
-      )
+    it('annotates the step with no posture, enforcing or under mode: audit', async () => {
+      for (const mode of ['enforce', 'audit']) {
+        vi.mocked(core.notice).mockClear()
+        withInputs({ mode, 'container-egress': 'enforce', 'tls-sni': 'enforce' })
+        await cargowallArgs()
+        expect(core.notice).not.toHaveBeenCalledWith(expect.stringMatching(/container-egress|tls-sni/))
+      }
     })
 
     it('fails the step before the DNS rewrite when the combination is illegal', async () => {

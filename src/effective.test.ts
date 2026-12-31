@@ -6,13 +6,10 @@ import {
   modeNotices,
   parseModeFile,
   parsePostures,
-  previewNotice,
   stepRulesWarning,
   sudoLockdownEcho,
   sudoLockdownReport,
 } from './effective'
-
-const PREVIEW = ['--container-egress=enforce', '--tls-sni=observe']
 
 // The posture record exactly as cargowall marshals it (cmd/postures.go
 // postureLine, json.Marshal of the ledger's lines).
@@ -25,27 +22,17 @@ const base = {
   inputMode: 'enforce',
   inputSudoLockdown: false,
   downgraded: false,
-  postureFlags: [] as string[],
   pinnedBinary: true,
   postures: null,
 }
 
 describe('modeNotices (inputs only, announced up front as before)', () => {
   it('announces audit mode', () => {
-    expect(modeNotices('audit', [])).toEqual([AUDIT_NOTICE])
+    expect(modeNotices('audit')).toEqual([AUDIT_NOTICE])
   })
 
-  it('stays silent about the preview under audit', () => {
-    expect(modeNotices('audit', PREVIEW)).toEqual([AUDIT_NOTICE])
-  })
-
-  it('announces the preview for an enforcing run with container-egress enforce', () => {
-    expect(modeNotices('enforce', PREVIEW)).toEqual([previewNotice('enforce', PREVIEW)])
-    expect(previewNotice('enforce', PREVIEW)).toMatch(/--container-egress=enforce --tls-sni=observe/)
-  })
-
-  it('announces nothing for a plain enforcing run', () => {
-    expect(modeNotices('enforce', ['--container-egress=observe'])).toEqual([])
+  it('announces nothing for an enforcing run', () => {
+    expect(modeNotices('enforce')).toEqual([])
   })
 })
 
@@ -243,13 +230,8 @@ describe('effectiveReport (a policy was to come from the API)', () => {
     expect(lost.info).toContain('Sudo lockdown: not applied')
   })
 
-  it("announces the preview when the policy's mode enforces", () => {
-    const r = effectiveReport({ ...base, inputMode: 'audit', effective: 'enforce', postureFlags: PREVIEW })
-    expect(r.notices).toContain(previewNotice('enforce', PREVIEW))
-  })
-
   it("announces audit mode when the policy's mode is audit", () => {
-    const r = effectiveReport({ ...base, effective: 'audit', postureFlags: PREVIEW })
+    const r = effectiveReport({ ...base, effective: 'audit' })
     expect(r.info[0]).toBe('Mode: audit (set by the CodeCargo policy)')
     expect(r.notices).toEqual([AUDIT_NOTICE])
   })
@@ -264,7 +246,7 @@ describe('effectiveReport (a policy was to come from the API)', () => {
   })
 
   it('reads a downgrade as audit even when its mode file is missing', () => {
-    const r = effectiveReport({ ...base, inputMode: 'enforce', effective: null, downgraded: true, postureFlags: PREVIEW })
+    const r = effectiveReport({ ...base, inputMode: 'enforce', effective: null, downgraded: true })
     expect(r.info[0]).toBe('Mode: audit (set by the policy-fetch failure posture)')
     expect(r.notices).toEqual([AUDIT_NOTICE])
   })

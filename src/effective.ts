@@ -12,23 +12,12 @@
 export const AUDIT_NOTICE = 'CargoWall running in AUDIT MODE - connections logged but NOT blocked'
 
 /**
- * The v2 preview notice for an enforcing run. Never alongside the audit
- * notice: announcing enforcement next to "connections logged but NOT blocked"
- * would put two contradictory annotations on the same step.
+ * The notices that announce `mode` as the run's mode. Audit is announced,
+ * since nothing is blocked; an enforcing run is the firewall doing what it is
+ * for, whichever of its layers enforce, and gets none.
  */
-export function previewNotice(mode: string, postureFlags: string[]): string | null {
-  if (mode === 'audit' || !postureFlags.includes('--container-egress=enforce')) return null
-  return (
-    `CargoWall v2 preview enforcement is ON (${postureFlags.join(' ')}) - these knobs are ` +
-    `experimental and can block traffic that an L4-only policy allowed`
-  )
-}
-
-/** The notices that announce `mode` as the run's mode. */
-export function modeNotices(mode: string, postureFlags: string[]): string[] {
-  if (mode === 'audit') return [AUDIT_NOTICE]
-  const preview = previewNotice(mode, postureFlags)
-  return preview ? [preview] : []
+export function modeNotices(mode: string): string[] {
+  return mode === 'audit' ? [AUDIT_NOTICE] : []
 }
 
 /**
@@ -195,12 +184,11 @@ export function effectiveReport(args: {
   inputSudoLockdown: boolean
   effective: 'enforce' | 'audit' | null
   downgraded: boolean
-  postureFlags: string[]
   pinnedBinary: boolean
   postures: PostureLine[] | null
   fileSetsLockdown?: boolean
 }): EffectiveReport {
-  const { inputMode, effective, downgraded, postureFlags } = args
+  const { inputMode, effective, downgraded } = args
   const sudo = sudoLockdownReport({
     inputSudoLockdown: args.inputSudoLockdown,
     policyLoaded: effective !== null && !downgraded,
@@ -211,16 +199,16 @@ export function effectiveReport(args: {
   if (downgraded) {
     return {
       info: ['Mode: audit (set by the policy-fetch failure posture)', sudo],
-      notices: modeNotices('audit', postureFlags),
+      notices: modeNotices('audit'),
     }
   }
   if (effective === null) {
     return {
       info: [`Mode: ${inputMode} (no policy was loaded, so this step's configuration applies; cargowall's log says why)`, sudo],
-      notices: modeNotices(inputMode, postureFlags),
+      notices: modeNotices(inputMode),
     }
   }
-  const notices = modeNotices(effective, postureFlags)
+  const notices = modeNotices(effective)
   if (effective === 'enforce' && inputMode === 'audit') {
     notices.unshift("CargoWall is enforcing: the CodeCargo policy's mode replaces this step's `mode: audit`")
   }

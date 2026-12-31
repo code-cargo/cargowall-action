@@ -243,7 +243,7 @@ For complex configurations, give the job's rules as a JSON file:
 ```
 
 - **The file is this step's whole configuration.** It holds `rules`, `defaultAction` (deny when omitted), `searchDomains`, `sudoLockdown` (which replaces `sudo-lockdown` and `sudo-allow-commands`, as a policy's does) and `steps`, each step's own allow rules by its workflow `id:`. So it can't be combined with `allowed-hosts`, `allowed-cidrs` or `search-domains`: give those in the file. `mode`, `github-service-hosts` and `azure-infra-hosts` apply as they do without a file, and so do `sudo-lockdown` and `sudo-allow-commands` unless the file sets `sudoLockdown`.
-- **A step's rules apply to that step's connections, and only while [L7](#experimental-l7-destination-identity-v2-preview) runs.** A step's connections are judged by the job's rules and then by its own. While step rules are on, a step's names resolve for every process in the job, but only its own connections get its rules. They need `tls-sni: observe` or above: with `tls-sni` off, the default, cargowall drops them and every step gets the job's rules alone. The start step warns when that happens, and the job summary's postures table says why. Under `observe`, which drops nothing at L7, a step's allow for a name on a shared edge address lets the step reach that address under any name, as the job's own allows do; under `enforce` or above, only by the names the job's rules or its own allow there. A step is bound to its rules when cargowall sees it start, so a connection it makes in its first moments can get the job's rules alone: a client that retries gets through. A container started while a step runs gets that step's rules, and so does a command a step runs in a container with `docker exec`, which is how each step of a container job runs. Job and service containers start before any step, so their own processes get the job's rules.
+- **A step's rules apply to that step's connections, and only while [L7](#l7-destination-identity) runs.** A step's connections are judged by the job's rules and then by its own. While step rules are on, a step's names resolve for every process in the job, but only its own connections get its rules. They need `tls-sni: observe` or above: with `tls-sni` off, the default, cargowall drops them and every step gets the job's rules alone. The start step warns when that happens, and the job summary's postures table says why. Under `observe`, which drops nothing at L7, a step's allow for a name on a shared edge address lets the step reach that address under any name, as the job's own allows do; under `enforce` or above, only by the names the job's rules or its own allow there. A step is bound to its rules when cargowall sees it start, so a connection it makes in its first moments can get the job's rules alone: a client that retries gets through. A container started while a step runs gets that step's rules, and so does a command a step runs in a container with `docker exec`, which is how each step of a container job runs. Job and service containers start before any step, so their own processes get the job's rules.
 - **Every port entry needs a `protocol`:** `tcp`, `udp`, `icmp` or `all`, in lowercase, as in `{ "port": 443, "protocol": "tcp" }`. cargowall skips an entry without one, which leaves the rule on every port, so the step refuses such a file, and an empty `ports` list, which cargowall also reads as every port: leave `ports` out for that. Keys are matched exactly, in camelCase as shown, at every level, and given once; a key cargowall doesn't read, a different case of one it does, or a repeated key is refused, since cargowall would read any of them loosely.
 - **A CodeCargo policy replaces it.** When a policy is fetched and loads, the file is neither read nor merged. The file applies when no policy loads: `offline: true`, `skip-policy-fetch: true`, no `api-url`, no OIDC token, or a fetch the API answers with no policy (not onboarded, a rejected token, an inactive repository).
 - **A failed fetch keeps its [`api-failure-mode`](#when-the-codecargo-policy-cant-be-fetched)**, a policy cargowall can't load included. Under `audit` the run is downgraded to audit and under `enforce` it keeps this step's mode, each on the file; under `fail` it locks down and reads no local configuration.
@@ -280,12 +280,7 @@ With the default, `start-phase: main`, the pre step does nothing, but every job 
 - **A job lists it**, as "Pre" and the step's name, and lists the post step even when the step itself is skipped by its `if:`.
 - **The runner evaluates the step's `with:` for it, before any step has run.** A reference to an earlier step's output is empty that early, which the pre step ignores. An expression that fails on an empty value fails the job there: `fromJSON(steps.hosts.outputs.json)` does, and `fromJSON(steps.hosts.outputs.json || '{}')` doesn't.
 
-### Experimental: L7 Destination Identity (v2 Preview)
-
-> **Experimental.** `container-egress` and `tls-sni` expose cargowall v2
-> postures that are still being measured on real CI. They may change spelling
-> or disappear before this action ships v2.0.0 — pin a commit SHA if you depend
-> on them.
+### L7 Destination Identity
 
 An L4 verdict allows a destination *IP*. When a hostname rule resolves to a
 shared CDN or edge address (Cloudflare, Akamai, Fastly), that `/32` is open to
@@ -294,6 +289,11 @@ CDN reaches an already-allowed IP, and the packet filter cannot tell the two
 apart. The L7 layer pins *which* hostname a flow to that IP may reach, reading
 the TLS SNI, the HTTP `Host` header, or the QUIC Initial. It never widens an L4
 allow; it only narrows one.
+
+`container-egress` and `tls-sni` are inputs of v2 of this action. `@v1` has
+neither: a job that sets one there gets the runner's unexpected-input warning
+and runs without it. Until v2 has a release tag, pin a commit SHA, as the
+examples here do.
 
 It rides cargowall's root-cgroup egress hook, so the two knobs move together:
 
@@ -312,7 +312,12 @@ It rides cargowall's root-cgroup egress hook, so the two knobs move together:
 **Per-step allow rules need L7.** A step's own rules, from a CodeCargo policy's steps or a [config file](#with-config-file)'s `steps`, apply only with `tls-sni: observe` or above. With `off`, cargowall drops them and every step gets the job's rules alone; the start step warns when that happens.
 
 Roll out observe-first — the `l7_would_block` records in the audit log are how
-you find out what enforcement would cost before it costs it:
+you find out what enforcement would cost before it costs it. The audit log is
+`/tmp/cargowall-audit.json` on the runner, one JSON event per line. The job
+summary and the CodeCargo dashboard leave would-block records out, so read them
+in a later step of the job, with
+`grep '"event_type":"l7_would_block"' /tmp/cargowall-audit.json` say
+(`container-egress: observe` writes its own as `cgroup_would_block`):
 
 ```yaml
 - uses: code-cargo/cargowall-action@<sha>
@@ -342,6 +347,21 @@ Worth knowing before you enable it:
   QUIC, plus the CDN alternate ports the same shared edges terminate on. Every
   other port stays governed by the L4 verdict alone — `ssh.github.com:22` is
   unaffected.
+- **A first flight that names no host is dropped.** Under the enforce rungs,
+  at an address an allowed hostname resolved to, these are dropped and recorded
+  as `l7_blocked`: TCP/443 that doesn't open with a TLS ClientHello carrying a
+  server name (SSH over 443 to `ssh.github.com`, say); TCP/80 that doesn't open
+  with an HTTP/1.x request naming a host, in `Host` or in its target; and on
+  UDP/443, a QUIC long header in a version cargowall can't read. No rule
+  exempts a destination. The alternate ports are lenient: a first flight there
+  that isn't the protocol the port is read as is left to the L4 verdict.
+- **`container-egress: enforce` applies the policy on every interface.** The TC
+  hook filters the one interface it attaches to. The cgroup hook judges each
+  connection a process on the runner or in one of its containers opens,
+  whichever interface it leaves by, so traffic over a VPN or a second NIC needs
+  an allow rule where it needed none before. Loopback and Docker's bridge
+  networks stay open: traffic between containers, and between a container and
+  the host at an address on such a network, is not this firewall's to govern.
 - **`mode: audit` still wins.** Audit mode remains the run's single source of
   "log, never block", so an enforce rung under it records and drops nothing.
 - **A new flow costs one retransmit.** The presented name is matched in
@@ -349,7 +369,7 @@ Worth knowing before you enable it:
   verdict lands rather than leaking its first flight.
 - **`container-egress` has no `off`.** The action's `--github-action` preset
   raises `off` to `observe`, so the hook cannot be disabled from here.
-- **An enforce rung that can't be applied fails the step.** Under an
+- **An enforce rung CargoWall can't apply fails the step.** Under an
   enforcing policy, `container-egress: enforce` and the `tls-sni` enforce rungs
   fail closed: if the cgroup hook can't attach, or can't be limited to this
   job's traffic, CargoWall does not start, and the step fails whatever
@@ -357,13 +377,20 @@ Worth knowing before you enable it:
   firewall at all. Under `mode: audit` the hook drops nothing even at
   `enforce`, so losing it only warns, as an `observe` rung does: the run keeps
   the TC hook's L4-only verdict, and the shared-edge hole stays open for that
-  run.
+  run. A runner that fails the action's own eBPF check (see
+  [eBPF not supported](#ebpf-not-supported)) is different: CargoWall is never
+  started there, so the step follows `fail-on-unsupported`, and under the
+  default `false` it warns and the job runs unfiltered, enforce rungs or not.
+  Set `fail-on-unsupported: true` where that must fail the job.
 - **ARC with `containerMode: dind` needs `shareProcessNamespace: true`** on the
   runner pod for `container-egress: enforce`. dind makes its containers' cgroups
   outside the pod's cgroup, and CargoWall can judge them only when dind's
   processes share its pid namespace. Stock ARC templates don't set it. Without
   it, CargoWall refuses enforce ("the docker daemon's pid is outside our pid
   namespace") and does not start.
+- **What the layer leaves open** is listed in cargowall's
+  [L7 design](https://github.com/code-cargo/cargowall/blob/main/design-l7.md),
+  under "Bare-label SNI" and "Residual risk, stated honestly".
 
 ## Inputs
 
@@ -395,8 +422,8 @@ Worth knowing before you enable it:
 | `offline`                    | Skip all CodeCargo API communication (audit upload and policy fetch)                                                                                                                                                                                                                   | `false`                                        |
 | `skip-policy-fetch`          | Skip only the policy fetch, so the job runs exactly this step's configuration (a fetched policy would replace it) while the audit push still reports the job to the dashboard. Needs `id-token: write` and firewall rules that allow the `api-url` host; `offline: true` wins            | `false`                                        |
 | `job-id`                     | Check run ID of the current job (from workflow context by default; override if needed)                                                                                                                                                                                                 | `${{ job.check_run_id }}`                      |
-| `container-egress`           | **Experimental (v2 preview)** — root-cgroup egress hook posture: `observe` (report what it would block) or `enforce` (authoritative for traffic with a local socket). See [L7 Destination Identity](#experimental-l7-destination-identity-v2-preview)                                    | `observe` (from the preset)                    |
-| `tls-sni`                    | **Experimental (v2 preview)** — L7 destination-identity posture: `off`, `observe`, `enforce`, or `enforce-pinned`. The enforce rungs need `container-egress: enforce`. See [L7 Destination Identity](#experimental-l7-destination-identity-v2-preview)                                  | `off`                                          |
+| `container-egress`           | Root-cgroup egress hook posture: `observe` (report what it would block) or `enforce` (authoritative for traffic with a local socket). See [L7 Destination Identity](#l7-destination-identity)                                                                                          | `observe` (from the preset)                    |
+| `tls-sni`                    | L7 destination-identity posture: `off`, `observe`, `enforce`, or `enforce-pinned`. The enforce rungs need `container-egress: enforce`. See [L7 Destination Identity](#l7-destination-identity)                                                                                         | `off`                                          |
 
 ## Outputs
 
@@ -486,7 +513,7 @@ CargoWall automatically allows certain traffic required for the runner and GitHu
 
 Other ICMPv6, `ping -6` included, is filtered as ICMP is on IPv4: it passes only to a destination a rule allows ICMP, or every protocol, for.
 
-Loopback traffic in general is never filtered: the eBPF program attaches only to the primary network interface, so nothing on `lo` is inspected. The `127.0.0.1` rule above exists so that *other* interfaces' DNS traffic can reach the proxy.
+Loopback traffic in general is never filtered: the TC program attaches only to the primary network interface, and the cgroup egress hook passes loopback, so nothing on `lo` is filtered. The `127.0.0.1` rule above exists so that *other* interfaces' DNS traffic can reach the proxy.
 
 **Azure only** (detected via DMI — this includes GitHub-hosted runners):
 

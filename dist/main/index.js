@@ -26715,14 +26715,8 @@ function setDefaultCertPath(env) {
 
 // src/effective.ts
 var AUDIT_NOTICE = "CargoWall running in AUDIT MODE - connections logged but NOT blocked";
-function previewNotice(mode, postureFlags) {
-  if (mode === "audit" || !postureFlags.includes("--container-egress=enforce")) return null;
-  return `CargoWall v2 preview enforcement is ON (${postureFlags.join(" ")}) - these knobs are experimental and can block traffic that an L4-only policy allowed`;
-}
-function modeNotices(mode, postureFlags) {
-  if (mode === "audit") return [AUDIT_NOTICE];
-  const preview = previewNotice(mode, postureFlags);
-  return preview ? [preview] : [];
+function modeNotices(mode) {
+  return mode === "audit" ? [AUDIT_NOTICE] : [];
 }
 function modeEcho(mode, apiFailurePosture) {
   if (apiFailurePosture === null) return mode;
@@ -26794,7 +26788,7 @@ function sudoLockdownReport(args) {
   return `Sudo lockdown: not reported by cargowall (${input}, which a CodeCargo policy that sets sudo lockdown replaces)`;
 }
 function effectiveReport(args) {
-  const { inputMode, effective, downgraded, postureFlags } = args;
+  const { inputMode, effective, downgraded } = args;
   const sudo = sudoLockdownReport({
     inputSudoLockdown: args.inputSudoLockdown,
     policyLoaded: effective !== null && !downgraded,
@@ -26805,16 +26799,16 @@ function effectiveReport(args) {
   if (downgraded) {
     return {
       info: ["Mode: audit (set by the policy-fetch failure posture)", sudo],
-      notices: modeNotices("audit", postureFlags)
+      notices: modeNotices("audit")
     };
   }
   if (effective === null) {
     return {
       info: [`Mode: ${inputMode} (no policy was loaded, so this step's configuration applies; cargowall's log says why)`, sudo],
-      notices: modeNotices(inputMode, postureFlags)
+      notices: modeNotices(inputMode)
     };
   }
-  const notices = modeNotices(effective, postureFlags);
+  const notices = modeNotices(effective);
   if (effective === "enforce" && inputMode === "audit") {
     notices.unshift("CargoWall is enforcing: the CodeCargo policy's mode replaces this step's `mode: audit`");
   }
@@ -27082,7 +27076,7 @@ async function start() {
   }
   const apiFailurePosture = apiFailureLabel === null ? null : apiFailure.value;
   if (apiFailurePosture === null) {
-    for (const notice2 of modeNotices(mode, postureFlags)) notice(notice2);
+    for (const notice2 of modeNotices(mode)) notice(notice2);
   }
   info("Configuration:");
   info(`  Mode: ${modeEcho(mode, apiFailurePosture)}`);
@@ -27095,7 +27089,7 @@ async function start() {
   const jobId = getInput("job-id");
   if (jobId) info(`  Job run ID: ${jobId}`);
   info(`  Sudo lockdown: ${sudoLockdownEcho(sudoLockdown, apiFailurePosture !== null, config?.sudoLockdown ?? null)}`);
-  if (postureFlags.length > 0) info(`  v2 preview postures: ${postureFlags.join(" ")}`);
+  if (postureFlags.length > 0) info(`  Egress postures: ${postureFlags.join(" ")}`);
   const hostEcho = [...host.args, host.cloudProvider && `cloud-provider=${host.cloudProvider}`].filter(Boolean);
   if (hostEcho.length > 0) info(`  Host settings: ${hostEcho.join(" ")}`);
   info(`  DNS upstream: ${dnsUpstream}`);
@@ -27215,7 +27209,6 @@ async function start() {
       inputSudoLockdown: sudoLockdown,
       effective: parseModeFile(await readFreshStateFile(MODE_FILE, spawnedAtMs)),
       downgraded: await readDowngradeFile(spawnedAtMs) !== null,
-      postureFlags,
       pinnedBinary,
       postures,
       fileSetsLockdown: config?.sudoLockdown != null

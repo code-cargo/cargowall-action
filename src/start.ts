@@ -206,7 +206,7 @@ export async function start(): Promise<{ supported: boolean; pid: number | null 
   // run's mode.
   const apiFailurePosture = apiFailureLabel === null ? null : apiFailure.value
   if (apiFailurePosture === null) {
-    for (const notice of modeNotices(mode, postureFlags)) core.notice(notice)
+    for (const notice of modeNotices(mode)) core.notice(notice)
   }
 
   // Log configuration
@@ -222,7 +222,7 @@ export async function start(): Promise<{ supported: boolean; pid: number | null 
   const jobId = core.getInput('job-id')
   if (jobId) core.info(`  Job run ID: ${jobId}`)
   core.info(`  Sudo lockdown: ${sudoLockdownEcho(sudoLockdown, apiFailurePosture !== null, config?.sudoLockdown ?? null)}`)
-  if (postureFlags.length > 0) core.info(`  v2 preview postures: ${postureFlags.join(' ')}`)
+  if (postureFlags.length > 0) core.info(`  Egress postures: ${postureFlags.join(' ')}`)
   const hostEcho = [...host.args, host.cloudProvider && `cloud-provider=${host.cloudProvider}`].filter(Boolean)
   if (hostEcho.length > 0) core.info(`  Host settings: ${hostEcho.join(' ')}`)
   core.info(`  DNS upstream: ${dnsUpstream}`)
@@ -400,7 +400,6 @@ export async function start(): Promise<{ supported: boolean; pid: number | null 
       inputSudoLockdown: sudoLockdown,
       effective: parseModeFile(await readFreshStateFile(MODE_FILE, spawnedAtMs)),
       downgraded: (await readDowngradeFile(spawnedAtMs)) !== null,
-      postureFlags,
       pinnedBinary,
       postures,
       fileSetsLockdown: config?.sudoLockdown != null,
@@ -912,7 +911,7 @@ export function resolveApiFailureMode(args: { input: string; modeSupplied: boole
 }
 
 /**
- * Validate the v2-preview `container-egress` / `tls-sni` inputs and return the
+ * Validate the `container-egress` / `tls-sni` inputs and return the
  * flags to pass. An unset input contributes NO flag: cargowall's
  * `--github-action` preset owns the defaults, and a copy of them here would be
  * a second default free to drift from the binary's.
